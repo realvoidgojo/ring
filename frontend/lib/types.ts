@@ -1,0 +1,52 @@
+export type Conversation = {
+  id: string;
+  user_id: string;
+  transcript: string;
+  summary?: string;
+  created_at: string;
+  duration_seconds?: number;
+  tags?: string[];
+};
+
+export type Task = {
+  id: string;
+  title: string;
+  description?: string;
+  status: "todo" | "in_progress" | "done";
+  priority: "low" | "medium" | "high";
+  due_date?: string;
+};
+
+export type Reminder = {
+  id: string;
+  title: string;
+  body?: string;
+  remind_at: string;
+  status: "pending" | "sent" | "dismissed";
+};
+
+export type MemoryProfile = {
+  people: string[];
+  projects: string[];
+  preferences: string[];
+  recurring_topics: string[];
+  facts: string[];
+};
+
+export type MemoryNode = {
+  id: string;
+  node_type: string;
+  summary: string;
+  payload: any;
+  created_at: string;
+};
+
+export type Note = {
+  id: string;
+  title: string;
+  content?: string;
+  url?: string;
+  created_time?: string;
+  last_edited_time?: string;
+};
+
