@@ -83,6 +83,7 @@ jobs:
             --project "${{ vars.GCP_PROJECT_ID }}" \
             --source backend \
             --region "${{ vars.GCP_REGION || 'us-central1' }}" \
+            --service-account "ring-runtime@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com" \
             --allow-unauthenticated \
             --min-instances 0 \
             --max-instances 1 \
