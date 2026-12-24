@@ -45,9 +45,7 @@ function RotatingRing() {
         <bufferGeometry>
           <bufferAttribute
             attach="attributes-position"
-            count={100}
-            array={new Float32Array(300).map(() => (Math.random() - 0.5) * 15)}
-            itemSize={3}
+            args={[new Float32Array(300).map(() => (Math.random() - 0.5) * 15), 3]}
           />
         </bufferGeometry>
         <pointsMaterial size={0.05} color="#00b29c" transparent opacity={0.5} />

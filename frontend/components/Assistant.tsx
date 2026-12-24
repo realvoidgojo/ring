@@ -18,7 +18,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
   const [saved, setSaved] = useState(0);
   const [demoDraft, setDemoDraft] = useState("");
   const active = useRef(false);
-  const mic = useRef<any>();
+  const mic = useRef<any>(undefined);
   const dialogue = useRef<string[]>([]);
   const bottom = useRef<HTMLDivElement>(null);
   const add = (who: string, text: string) => setLines(prev => [...prev, { who, text }]);
