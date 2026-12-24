@@ -60,13 +60,16 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Apply database schema migrations
-        if: secrets.DATABASE_URL != ''
         working-directory: backend
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          python -m pip install -r requirements.txt
-          python -m app.db.migrate
+          if [ -n "$DATABASE_URL" ]; then
+            python -m pip install -r requirements.txt
+            python -m app.db.migrate
+          else
+            echo "DATABASE_URL secret not set; skipping migrations."
+          fi
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
@@ -79,6 +82,21 @@ jobs:
 
       - name: Deploy backend to Cloud Run
         run: |
+          SECRETS="DATABASE_URL=ring-database-url:latest,AUTH_SECRET=ring-auth-secret:latest"
+          for pair in \
+            "GROQ_API_KEY=ring-groq" \
+            "GEMINI_API_KEY=ring-gemini" \
+            "GOOGLE_CLIENT_ID=ring-google-client-id" \
+            "GOOGLE_CLIENT_SECRET=ring-google-client-secret"; do
+            env_name="${pair%%=*}"
+            sec_name="${pair#*=}"
+            if gcloud secrets describe "$sec_name" --project "${{ vars.GCP_PROJECT_ID }}" >/dev/null 2>&1; then
+              SECRETS="${SECRETS},${env_name}=${sec_name}:latest"
+            else
+              echo "Notice: Secret $sec_name not found in Secret Manager; skipping $env_name."
+            fi
+          done
+
           gcloud run deploy "${{ vars.CLOUD_RUN_SERVICE || 'ring-api' }}" \
             --quiet \
             --project "${{ vars.GCP_PROJECT_ID }}" \
@@ -94,4 +112,4 @@ jobs:
             --timeout 120 \
             --cpu-throttling \
             --set-env-vars "FRONTEND_ORIGIN=${{ vars.FRONTEND_ORIGIN }},GOOGLE_LOGIN_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/auth/callback,GOOGLE_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/connect/google,NOTION_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/connect/notion" \
-            --set-secrets "DATABASE_URL=ring-database-url:latest,AUTH_SECRET=ring-auth-secret:latest,GROQ_API_KEY=ring-groq:latest,GEMINI_API_KEY=ring-gemini:latest,GOOGLE_CLIENT_ID=ring-google-client-id:latest,GOOGLE_CLIENT_SECRET=ring-google-client-secret:latest"
+            --set-secrets "$SECRETS"
