@@ -61,12 +61,11 @@ async def process_full_conversation(transcript: str, existing_profile: dict, tim
         "{\n"
         "  'extraction': {\n"
         "    'action_items': [{ 'title', 'description', 'due_date' (YYYY-MM-DD) }],\n"
-        "    'reminders': [{ 'title', 'body', 'remind_at' (ISO-8601 offset) }],\n"
-        "    'notion_actions': [{ 'action': 'create'|'update'|'append', 'title', 'content', 'query' }]\n"
+        "    'reminders': [{ 'title', 'body', 'remind_at' (ISO-8601 offset) }]\n"
         "  },\n"
-        "  'updated_profile': { 'people':[], 'projects':[], 'preferences':[], 'recurring_topics':[], 'facts':[] }\n"
-        "}\n\n"
-        "CRITICAL: If the transcript indicates an action (like renaming a note or appending content) has ALREADY been successfully completed by the assistant during the call, DO NOT include it in notion_actions. Only include pending actions the assistant promised but didn't execute, or that the user requested but weren't addressed.\n\n"
+        "  'updated_profile': { 'people':[], 'projects':[], 'preferences':[], 'recurring_topics':[], 'facts':[] },\n"
+        "  'memory_operations': [ { 'op':'upsert', 'node_type':'PERSON|EVENT|PREFERENCE|COMMITMENT|TOPIC|DECISION', 'primary_key':'stable name', 'summary':'short fact', 'payload':{} } ]\n"
+        "}\nOnly include explicit facts. Never invent dates or commitments.\n"
         f"Profile: {json.dumps(existing_profile)}\n"
         f"Transcript: {transcript}"
     )
@@ -81,52 +80,5 @@ async def process_full_conversation(transcript: str, existing_profile: dict, tim
             response_format={"type": "json_object"}
         )
         return _parse_json(response.choices[0].message.content)
-    except Exception as e:
-        logger.error(f"Error in process_full_conversation: {e}")
-        return {"extraction": {"action_items": [], "reminders": [], "notion_actions": []}, "updated_profile": existing_profile}
-
-
-async def merge_memory_profile(existing_profile: dict, transcript: str) -> dict:
-    prompt = (
-        "Task: Merge new conversation facts into the existing profile JSON.\n"
-        "Fields: people, projects, preferences, recurring_topics, facts.\n"
-        "Proactively capture names, hobbies, and recurring themes. Return full JSON profile.\n\n"
-        f"Profile: {json.dumps(existing_profile)}\n"
-        f"Transcript: {transcript}"
-    )
-    
-    try:
-        client = _get_client()
-        response = await client.chat.completions.create(
-            model=settings.reasoning_llm_model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.1,
-            max_tokens=2048,
-            response_format={"type": "json_object"}
-        )
-        return _parse_json(response.choices[0].message.content)
-    except Exception as e:
-        logger.error(f"Error in merge_memory_profile: {e}")
-        return existing_profile
-
-async def summarize(text: str) -> str:
-    """
-    Generates a very short (3-6 words) title/summary for a conversation.
-    """
-    if not text or len(text.strip()) < 10:
-        return "Empty Conversation"
-        
-    prompt = f"Catchy title (max 6 words) for this transcript. Text ONLY:\n\n{text}"
-    try:
-        client = _get_client()
-        response = await client.chat.completions.create(
-            model=settings.fast_llm_model,
-            messages=[{"role": "system", "content": "You are a concise summarizer."}, {"role": "user", "content": prompt}],
-            temperature=0.5,
-            max_tokens=50
-        )
-        summary = response.choices[0].message.content.strip().strip('"')
-        return summary
-    except Exception as e:
-        logger.error(f"Summarization failed: {e}")
-        return text[:50] + "..." if len(text) > 50 else text
+    except Exception:
+        raise

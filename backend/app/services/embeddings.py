@@ -1,26 +1,15 @@
-from __future__ import annotations
-
-from google import genai
-
+import httpx
 from app.core.config import settings
-
-_client: genai.Client | None = None
-
-
-def _get_client() -> genai.Client:
-    global _client
-    if _client is None:
-        if not settings.gemini_api_key:
-            raise RuntimeError("GEMINI_API_KEY is not configured")
-        _client = genai.Client(api_key=settings.gemini_api_key)
-    return _client
 
 
 def embed_text(text: str) -> list[float]:
-    response = _get_client().models.embed_content(
-        model="gemini-embedding-001",
-        contents=text,
-        config={"output_dimensionality": 768}
+    if not settings.gemini_api_key:
+        raise RuntimeError("Configure GEMINI_API_KEY to use semantic memory")
+    result = httpx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent",
+        headers={"x-goog-api-key": settings.gemini_api_key},
+        json={"content": {"parts": [{"text": text}]}, "outputDimensionality": 768},
+        timeout=15,
     )
-    return response.embeddings[0].values
-
+    result.raise_for_status()
+    return result.json()["embedding"]["values"]

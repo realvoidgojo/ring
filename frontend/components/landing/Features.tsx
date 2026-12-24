@@ -78,7 +78,7 @@ export default function Features() {
               </p>
               <div className="p-6 bg-ringcard border border-ringborder rounded-xl">
                 <p className="text-sm italic text-white/60 mb-4 font-mono leading-relaxed">
-                  "We're going with Vendor A because their API supports the temporal indexing we need for the Q3 roadmap."
+                  &ldquo;We&apos;re going with Vendor A because their API supports the temporal indexing we need for the Q3 roadmap.&rdquo;
                 </p>
                 <div className="text-[10px] font-bold text-ring-green uppercase tracking-widest">Decided: April 12, 2026</div>
               </div>

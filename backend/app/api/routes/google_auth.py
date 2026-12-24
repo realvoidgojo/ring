@@ -1,11 +1,13 @@
-from __future__ import annotations
+import secrets
+from uuid import UUID
+from app.services.pending import reserve, consume
 
-from fastapi import APIRouter, Depends, Query, HTTPException
-from fastapi.responses import RedirectResponse
+
+from fastapi import APIRouter, Depends
+from fastapi import Body
 
 from app.api.deps import get_current_user_id
 from app.services.google_service import GoogleService
-from app.core.config import settings
 
 router = APIRouter(prefix="/auth/google")
 
@@ -14,24 +16,18 @@ def authorize_google(
     user_id = Depends(get_current_user_id),
 ):
     google_service = GoogleService(user_id)
-    return {"url": google_service.get_auth_url()}
+    verifier = secrets.token_urlsafe(64)
+    state = reserve(user_id, "google", {"verifier": verifier})
+    return {"url": google_service.get_auth_url(state, verifier)}
 
-@router.get("/callback")
-def google_callback(
-    code: str,
-    state: str = None,
-):
-    from uuid import UUID
-    try:
-        user_id = UUID(state) if state else UUID("00000000-0000-0000-0000-000000000000")
-    except:
-        user_id = UUID("00000000-0000-0000-0000-000000000000")
-
+@router.post("/callback")
+def callback(state: UUID, code: str = Body(embed=True), user_id=Depends(get_current_user_id)):
+    session = consume(user_id, "google", state)
     google_service = GoogleService(user_id)
-    google_service.handle_callback(code)
+    google_service.handle_callback(code, session["verifier"])
 
     # Redirect back to apps page
-    return RedirectResponse(url=f"{settings.frontend_origin}/dashboard/apps?status=success")
+    return {"ok": True}
 
 @router.get("/status")
 def google_status(
@@ -53,7 +49,7 @@ def update_google_settings(
 def disconnect_google(
     user_id = Depends(get_current_user_id),
 ):
-    from app.services.supabase_service import SupabaseService
-    SupabaseService.delete("google_tokens", str(user_id), "user_id")
+    from app.services.db import DatabaseService as DB
+    DB.delete("google_tokens", str(user_id), "user_id")
     return {"ok": True}
 

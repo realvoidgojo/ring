@@ -1,8 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  experimental: {
-    typedRoutes: true
-  }
+  outputFileTracingRoot: process.cwd(),
+  typedRoutes: true
 };
 
 export default nextConfig;

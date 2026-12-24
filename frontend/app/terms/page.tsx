@@ -27,7 +27,7 @@ export default function TermsPage() {
 
         <h2 className="text-xl font-bold text-white pt-4">3. Limitation of Liability</h2>
         <p>
-          Ring AI is provided "as is" without warranty of any kind. We are not liable for any damages arising from your use of the service or any errors in AI-generated content.
+          Ring AI is provided &ldquo;as is&rdquo; without warranty of any kind. We are not liable for any damages arising from your use of the service or any errors in AI-generated content.
         </p>
       </section>
 

@@ -1,0 +1,265 @@
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+import jwt
+import pytest
+
+from app.api import deps
+from app.api.deps import UserInfo, create_access_token, get_current_user
+from app.api.routes import assistant, auth, context
+from app.core.config import settings
+from app.main import app
+from app.services import conversation_pipeline as pipeline
+from app.services.db import DatabaseService
+from app.services.google_service import GoogleService
+
+client = TestClient(app)
+uid = uuid4()
+
+PUBLIC_API_PATHS = {
+    "/api/auth/config",
+    "/api/auth/login/google",
+    "/api/auth/login/google/callback",
+}
+
+
+@pytest.fixture
+def signed_in():
+    app.dependency_overrides[get_current_user] = lambda: UserInfo(uid, "user@example.com")
+    yield
+    app.dependency_overrides.clear()
+
+
+def test_api_requires_authentication():
+    assert client.get("/health").status_code == 200
+    for path, methods in app.openapi()["paths"].items():
+        if path.startswith("/api/") and path not in PUBLIC_API_PATHS:
+            for method in methods:
+                assert client.request(method, path).status_code in (401, 403), path
+
+
+def test_jwt_verification_and_rejection(monkeypatch):
+    secret = "test-auth-secret-at-least-32-bytes-long!"
+    monkeypatch.setattr(settings, "auth_secret", secret)
+
+    token = create_access_token(uid, "ring@example.com")
+    with patch.object(DatabaseService, "select") as select_mock:
+        select_mock.return_value.data = []
+        resp = client.get("/api/tasks", headers={"Authorization": f"Bearer {token}"})
+        assert resp.status_code == 200
+
+    # Wrong signature rejected
+    bad_token = jwt.encode(
+        {
+            "sub": str(uid),
+            "iss": deps.TOKEN_ISSUER,
+            "aud": deps.TOKEN_AUDIENCE,
+            "iat": int(datetime.now(timezone.utc).timestamp()),
+            "exp": int((datetime.now(timezone.utc) + timedelta(minutes=5)).timestamp()),
+        },
+        "wrong-secret-01234567890123456789012345",
+        algorithm="HS256",
+    )
+    assert (
+        client.get("/api/tasks", headers={"Authorization": f"Bearer {bad_token}"}).status_code
+        == 401
+    )
+
+    # Expired token rejected
+    expired_token = jwt.encode(
+        {
+            "sub": str(uid),
+            "iss": deps.TOKEN_ISSUER,
+            "aud": deps.TOKEN_AUDIENCE,
+            "iat": int((datetime.now(timezone.utc) - timedelta(hours=2)).timestamp()),
+            "exp": int((datetime.now(timezone.utc) - timedelta(hours=1)).timestamp()),
+        },
+        secret,
+        algorithm="HS256",
+    )
+    assert (
+        client.get("/api/tasks", headers={"Authorization": f"Bearer {expired_token}"}).status_code
+        == 401
+    )
+
+
+def test_google_login_flow_identity_only(monkeypatch):
+    monkeypatch.setattr(settings, "auth_secret", "test-auth-secret-at-least-32-bytes-long!")
+    monkeypatch.setattr(settings, "google_client_id", "client-id.apps.googleusercontent.com")
+    monkeypatch.setattr(settings, "google_client_secret", "client-secret")
+    monkeypatch.setattr(settings, "google_login_redirect_uri", "http://localhost:3000/auth/callback")
+
+    assert client.get("/api/auth/config").json() == {"google_login_enabled": True}
+
+    state_id = str(uuid4())
+    with patch.object(auth, "reserve", return_value=state_id) as reserve_mock:
+        res = client.get("/api/auth/login/google")
+        assert res.status_code == 200
+        url = res.json()["url"]
+        assert "accounts.google.com" in url
+        assert "gmail" not in url and "drive" not in url and "calendar" not in url
+        assert reserve_mock.call_args.args[:2] == (None, "login")
+
+    fake_flow = MagicMock()
+    fake_flow.credentials.id_token = "fake-id-token"
+    with (
+        patch.object(auth, "consume", return_value={"verifier": "v"}) as consume_mock,
+        patch.object(auth, "_login_flow", return_value=fake_flow),
+        patch.object(
+            auth.google_id_token,
+            "verify_oauth2_token",
+            return_value={
+                "sub": "google-sub-123",
+                "email": "ada@example.com",
+                "email_verified": True,
+                "name": "Ada Lovelace",
+                "picture": "https://example.com/ada.png",
+            },
+        ),
+        patch.object(
+            auth.DB,
+            "query",
+            return_value=[
+                {
+                    "id": str(uid),
+                    "email": "ada@example.com",
+                    "display_name": "Ada Lovelace",
+                    "avatar_url": "https://example.com/ada.png",
+                    "onboarded": False,
+                }
+            ],
+        ),
+    ):
+        cb = client.post(
+            f"/api/auth/login/google/callback?state={state_id}",
+            json={"code": "auth-code"},
+        )
+        assert cb.status_code == 200
+        body = cb.json()
+        assert body["token_type"] == "bearer"
+        assert body["user"]["email"] == "ada@example.com"
+        decoded = jwt.decode(
+            body["access_token"],
+            settings.auth_secret,
+            algorithms=["HS256"],
+            audience=deps.TOKEN_AUDIENCE,
+            issuer=deps.TOKEN_ISSUER,
+        )
+        assert decoded["sub"] == str(uid)
+        consume_mock.assert_called_once()
+
+
+def test_context_uses_verified_owner(signed_in):
+    with (
+        patch.object(context, "embed_text", return_value=[1]),
+        patch.object(context, "search_user_context", return_value=[]) as search,
+        patch.object(context, "search_memory_graph", return_value=[]),
+    ):
+        response = client.post(
+            "/api/context/retrieve", json={"query": "project", "user_id": str(uuid4())}
+        )
+        assert response.status_code == 200
+        assert search.call_args.args[0] == uid
+
+
+def test_settings_reject_token_changes():
+    with pytest.raises(HTTPException):
+        GoogleService(uid).update_settings({"user_id": "other", "access_token": "test"})
+
+
+def test_oauth_requires_consumable_state(signed_in):
+    with (
+        patch("app.api.routes.google_auth.consume", side_effect=HTTPException(400)),
+        patch.object(GoogleService, "handle_callback") as exchange,
+    ):
+        result = client.post(
+            f"/api/auth/google/callback?state={uuid4()}", json={"code": "test"}
+        )
+        assert result.status_code == 400
+        exchange.assert_not_called()
+
+
+def test_ask_for_missing_recipient():
+    plan = assistant.Plan(
+        reply="", action="mail_send", args={"body": "Hello", "subject": "Hi"}
+    )
+    assert assistant.validate_plan(plan, []) is not None
+
+
+def test_action_requires_review(signed_in, monkeypatch):
+    monkeypatch.setattr(settings, "groq_api_key", "test")
+    llm = MagicMock()
+    result = MagicMock()
+    result.choices[
+        0
+    ].message.content = (
+        '{"reply":"OK","action":"drive_create","args":{"name":"note","body":"hello"}}'
+    )
+    llm.chat.completions.create = AsyncMock(return_value=result)
+    request_id = str(uuid4())
+    with (
+        patch.object(assistant, "_get_client", return_value=llm),
+        patch.object(assistant, "reserve", return_value=request_id) as save,
+        patch.object(assistant, "execute", return_value={"id": "ok"}) as execute,
+    ):
+        response = client.post(
+            "/api/assistant/turn", json={"message": "Create note containing hello"}
+        )
+        assert response.json()["pending"] == request_id
+        execute.assert_not_called()
+        with patch.object(
+            assistant,
+            "consume",
+            side_effect=[save.call_args.args[2], HTTPException(400)],
+        ):
+            url = f"/api/assistant/{request_id}/confirm"
+            assert client.post(url).status_code == 200
+            assert client.post(url).status_code == 400
+            execute.assert_called_once()
+
+
+@pytest.mark.parametrize("action,fields", assistant.FIELDS.items())
+def test_google_dispatch(action, fields):
+    if action == "memory_search":
+        with (
+            patch.object(assistant, "embed_text", return_value=[1]),
+            patch.object(assistant, "search_user_context") as search,
+        ):
+            assistant.execute(GoogleService(uid), action, {"query": "meeting"})
+            search.assert_called_once_with(uid, [1], limit=5)
+        return
+    if action.startswith("notion_"):
+        with patch.object(assistant, "NotionService") as notion:
+            assistant.execute(MagicMock(), action, {k: "example" for k in fields})
+            assert notion.return_value.method_calls
+        return
+    service = MagicMock()
+    result = assistant.execute(service, action, {k: "example" for k in fields})
+    assert result is not None
+    assert any("execute" in str(call) for call in service.mock_calls)
+
+
+@pytest.mark.asyncio
+async def test_transcript_survives_ai_failure():
+    with (
+        patch.object(pipeline.DB, "upsert") as save,
+        patch.object(pipeline, "get_user_profile", return_value={}),
+        patch.object(pipeline, "process_full_conversation", side_effect=RuntimeError),
+        patch.object(pipeline, "embed_text", side_effect=RuntimeError),
+    ):
+        save.return_value.data = [{"transcript": "hello"}]
+        assert (await pipeline.create_conversation(uid, "hello", None, []))[
+            "transcript"
+        ] == "hello"
+        result = await pipeline.process_conversation(uid, uuid4(), "hello", [])
+        assert result["ai_error_type"] == "other"
+
+
+def test_db_rejects_unknown_table_or_column():
+    with pytest.raises(ValueError):
+        DatabaseService.select("nonexistent_table")
+    with pytest.raises(ValueError):
+        DatabaseService.select("tasks", filters={"injected; drop table users": "x"})

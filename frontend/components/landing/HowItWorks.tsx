@@ -38,7 +38,7 @@ export default function HowItWorks() {
           <h2 className="text-xs font-bold tracking-[0.5em] text-ring-green uppercase mb-6">Process</h2>
           <h3 className="text-3xl md:text-5xl font-bold text-white tracking-tight">Ring Thinks Differently</h3>
           <p className="text-white/40 mt-6 max-w-2xl mx-auto font-mono text-sm tracking-tight">
-            Ring doesn't just remember—it understands *when* to remind.
+            Ring doesn&apos;t just remember—it understands *when* to remind.
           </p>
         </motion.div>
 

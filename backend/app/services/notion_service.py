@@ -1,7 +1,6 @@
 import logging
 import httpx
 from typing import Any, List, Dict
-from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -10,14 +9,14 @@ class NotionService:
         if api_key:
             self.api_key = api_key
         elif user_id:
-            from app.services.supabase_service import SupabaseService
-            token_data = SupabaseService.get_notion_token(user_id)
+            from app.services.db import DatabaseService as DB
+            token_data = DB.get_notion_token(user_id)
             if token_data and "access_token" in token_data:
                 self.api_key = token_data["access_token"]
             else:
                 self.api_key = None
         else:
-            self.api_key = settings.notion_api_key
+            self.api_key = None
 
         self.base_url = "https://api.notion.com/v1"
         self.headers = {
@@ -32,15 +31,13 @@ class NotionService:
         
         try:
             with httpx.Client(base_url=self.base_url, headers=self.headers, timeout=10) as client:
-                logger.info(f"Notion API Request: {method} {endpoint} - Body: {kwargs.get('json')}")
                 response = client.request(method, endpoint, **kwargs)
                 
                 if not response.is_success:
-                    logger.error(f"Notion API Error: {response.status_code} - {response.text}")
+                    logger.error(f"Notion API Error: {response.status_code}")
                     raise Exception(f"Notion API error: {response.status_code}")
                 
                 res_data = response.json()
-                logger.debug(f"Notion API Response: {res_data}")
                 return res_data
         except httpx.HTTPError as e:
             logger.error(f"Notion HTTP Error: {str(e)}")
@@ -91,7 +88,6 @@ class NotionService:
         return self._request("POST", "/pages", json=body)
 
     def update_page(self, page_id: str, title: str) -> Dict[str, Any]:
-        logger.info(f"Updating Notion page {page_id} title to: '{title}'")
         body = {
             "properties": {
                 "title": {

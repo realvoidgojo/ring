@@ -1,3 +1,5 @@
+"use client";
+
 import { GoogleSignIn } from "@/components/GoogleSignIn";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -32,8 +34,7 @@ export default function LoginPage() {
           </div>
 
           <p className="text-lg md:text-2xl text-zinc-400 font-medium leading-relaxed max-w-md mx-auto scale-in">
-            A high-fidelity digital soulmate. <br />
-            Capturing context, automating life.
+            Turn conversations into notes, tasks and reminders.
           </p>
         </div>
 
@@ -42,9 +43,9 @@ export default function LoginPage() {
 
           <div className="flex flex-col items-center gap-4">
             <div className="flex items-center gap-2 text-zinc-500 text-sm">
-              <span>or</span>
-              <Link href="/dashboard" className="text-zinc-300 hover:text-white underline underline-offset-4 transition-colors">
-                explore dashboard demo
+
+              <Link href="/demo" className="text-zinc-300 hover:text-white underline underline-offset-4 transition-colors">
+                Try the demo
               </Link>
             </div>
           </div>

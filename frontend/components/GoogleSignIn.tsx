@@ -1,43 +1,71 @@
 "use client";
 
-import { useState } from "react";
-import { supabase } from "@/lib/supabase";
+import { useEffect, useState } from "react";
 import { Chrome } from "lucide-react";
+import { getApiBaseUrl, hasConfiguredApi } from "@/lib/auth";
 
 export function GoogleSignIn() {
   const [isLoading, setIsLoading] = useState(false);
+  const [enabled, setEnabled] = useState(false);
+  const [checked, setChecked] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!hasConfiguredApi()) {
+      setChecked(true);
+      return;
+    }
+    let cancelled = false;
+    fetch(`${getApiBaseUrl()}/api/auth/config`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled) {
+          setEnabled(Boolean(data?.google_login_enabled));
+          setChecked(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setChecked(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleLogin = async () => {
     setIsLoading(true);
+    setError("");
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          scopes: 'https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/drive.readonly',
-          redirectTo: `${window.location.origin}/dashboard/apps`,
-          queryParams: {
-            access_type: 'offline',
-            prompt: 'consent',
-          }
-        }
-      });
-      
-      if (error) throw error;
-      
-    } catch (error) {
-      console.error("Failed to sign in with Google via Supabase:", error);
+      const res = await fetch(`${getApiBaseUrl()}/api/auth/login/google`);
+      if (!res.ok) throw new Error("Login unavailable");
+      const data = await res.json();
+      if (!data?.url) throw new Error("Missing OAuth URL");
+      window.location.assign(data.url);
+    } catch {
+      setError("Could not start Google sign-in. Check backend configuration.");
       setIsLoading(false);
     }
   };
 
+  if (checked && !enabled) {
+    return (
+      <p className="text-xs text-zinc-400">
+        Live Google sign-in requires a configured backend API. Use the interactive demo below.
+      </p>
+    );
+  }
+
   return (
-    <button
-      onClick={handleLogin}
-      disabled={isLoading}
-      className="flex items-center gap-3 px-8 py-4 bg-white text-black rounded-full font-bold hover:bg-zinc-200 transition-all active:scale-95 disabled:opacity-50"
-    >
-      <Chrome className="w-5 h-5" />
-      {isLoading ? "Connecting..." : "Continue with Google"}
-    </button>
+    <div className="flex flex-col items-center gap-3">
+      <button
+        onClick={handleLogin}
+        disabled={!checked || isLoading || !enabled}
+        className="flex items-center gap-3 px-8 py-4 bg-white text-black rounded-full font-bold hover:bg-zinc-200 transition-all active:scale-95 disabled:opacity-50"
+      >
+        <Chrome className="w-5 h-5" />
+        {isLoading ? "Connecting..." : "Continue with Google"}
+      </button>
+      {error && <p className="text-xs text-red-400">{error}</p>}
+    </div>
   );
 }

@@ -36,8 +36,8 @@ def list_notes(
                 "last_edited_time": p.get("last_edited_time")
             })
         return {"notes": notes}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Provider request failed")
 
 @router.get("/{note_id}")
 def get_note(
@@ -63,8 +63,8 @@ def get_note(
             "created_time": page.get("created_time"),
             "last_edited_time": page.get("last_edited_time")
         }
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Provider request failed")
 
 @router.post("")
 def create_note(
@@ -83,8 +83,8 @@ def create_note(
         service = NotionService(user_id=str(user_id))
         page = service.create_page(parent_id, title, content)
         return {"id": page["id"], "success": True}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Provider request failed")
 
 @router.patch("/{note_id}")
 def update_note(
@@ -104,7 +104,7 @@ def update_note(
         return {"success": True}
     except Exception as e:
         logger.error(f"Error in update_note: {e}")
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail="Provider request failed")
 
 @router.delete("/{note_id}")
 def delete_note(
@@ -115,8 +115,8 @@ def delete_note(
         service = NotionService(user_id=str(user_id))
         service.delete_page(note_id)
         return {"success": True}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Provider request failed")
 
 @router.post("/{note_id}/summarize")
 async def summarize_note(
@@ -145,4 +145,4 @@ async def summarize_note(
         return {"summary": summary}
     except Exception as e:
         logger.error(f"Error in summarize_note: {e}")
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail="Provider request failed")

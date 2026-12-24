@@ -1,1 +1,0 @@
-# Legacy database session - disabled

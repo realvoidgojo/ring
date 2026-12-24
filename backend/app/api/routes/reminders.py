@@ -12,8 +12,8 @@ router = APIRouter(prefix="/reminders")
 
 @router.get("", response_model=list[ReminderResponse])
 def list_reminders(user_id: uuid.UUID = Depends(get_current_user_id)) -> list[ReminderResponse]:
-    from app.services.supabase_service import SupabaseService
-    res = SupabaseService.select("reminders", filters={"user_id": str(user_id)}, order_by="remind_at", descending=False)
+    from app.services.db import DatabaseService as DB
+    res = DB.select("reminders", filters={"user_id": str(user_id)}, order_by="remind_at", descending=False)
     return [ReminderResponse.model_validate(item) for item in res.data]
 
 
@@ -27,8 +27,8 @@ def create_reminder(payload: ReminderCreate, user_id: uuid.UUID = Depends(get_cu
         "remind_at": payload.remind_at.isoformat(),
         "source_conversation_id": str(payload.source_conversation_id) if payload.source_conversation_id else None,
     }
-    from app.services.supabase_service import SupabaseService
-    res = SupabaseService.upsert("reminders", reminder_data)
+    from app.services.db import DatabaseService as DB
+    res = DB.upsert("reminders", reminder_data)
     return ReminderResponse.model_validate(res.data[0])
 
 
@@ -38,8 +38,8 @@ def patch_reminder(
     payload: ReminderPatch,
     user_id: uuid.UUID = Depends(get_current_user_id),
 ) -> ReminderResponse:
-    from app.services.supabase_service import SupabaseService
-    existing = SupabaseService.get_by_id("reminders", str(reminder_id))
+    from app.services.db import DatabaseService as DB
+    existing = DB.get_by_id("reminders", str(reminder_id))
     if not existing or existing["user_id"] != str(user_id):
         raise HTTPException(status_code=404, detail="Reminder not found")
         
@@ -47,23 +47,21 @@ def patch_reminder(
     if "remind_at" in updates:
         updates["remind_at"] = updates["remind_at"].isoformat()
     
-    updates["id"] = str(reminder_id)
-    res = SupabaseService.upsert("reminders", updates)
+    res = DB.update("reminders", str(reminder_id), updates)
     return ReminderResponse.model_validate(res.data[0])
 
 @router.delete("", status_code=204)
 def clear_reminders(user_id: uuid.UUID = Depends(get_current_user_id)):
-    from app.services.supabase_service import SupabaseService
-    # Note: Supabase SDK delete with multiple matches
-    SupabaseService.delete("reminders", str(user_id), "user_id")
+    from app.services.db import DatabaseService as DB
+    DB.delete("reminders", str(user_id), "user_id")
     return None
 
 @router.delete("/{reminder_id}", status_code=204)
 def delete_reminder(reminder_id: uuid.UUID, user_id: uuid.UUID = Depends(get_current_user_id)):
-    from app.services.supabase_service import SupabaseService
-    existing = SupabaseService.get_by_id("reminders", str(reminder_id))
+    from app.services.db import DatabaseService as DB
+    existing = DB.get_by_id("reminders", str(reminder_id))
     if not existing or existing["user_id"] != str(user_id):
         raise HTTPException(status_code=404, detail="Reminder not found")
-    SupabaseService.delete("reminders", str(reminder_id))
+    DB.delete("reminders", str(reminder_id))
     return None
 

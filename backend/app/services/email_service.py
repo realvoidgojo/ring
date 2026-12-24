@@ -8,7 +8,7 @@ async def send_brief_email(to_email: str, subject: str, body_html: str):
     """
     Sends an email using the Brevo API.
     """
-    if not settings.brevo_api_key:
+    if not settings.brevo_api_key or not settings.brevo_sender:
         logger.error("BREVO_API_KEY is not set.")
         return False
 
@@ -20,7 +20,7 @@ async def send_brief_email(to_email: str, subject: str, body_html: str):
     }
     
     payload = {
-        "sender": {"name": "Ring AI", "email": "ring@windloom.tech"},
+        "sender": {"name": "Ring AI", "email": settings.brevo_sender},
         "to": [{"email": to_email}],
         "subject": subject,
         "htmlContent": body_html
@@ -31,10 +31,10 @@ async def send_brief_email(to_email: str, subject: str, body_html: str):
             response = await client.post(url, headers=headers, json=payload, timeout=10.0)
             
             if response.status_code in [201, 200, 202]:
-                logger.info(f"Successfully sent briefing email to {to_email}. Brevo ID: {response.json().get('messageId')}")
+                logger.info("Briefing sent")
                 return True
             else:
-                logger.error(f"Failed to send email via Brevo: {response.status_code} - {response.text}")
+                logger.error(f"Failed to send email via Brevo: {response.status_code}")
                 return False
     except Exception as e:
         logger.error(f"Exception while sending email via Brevo: {str(e)}", exc_info=True)

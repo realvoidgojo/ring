@@ -29,7 +29,7 @@ async def create_conversation_endpoint(
     )
     
     # Wait a bit for memory extraction to complete since it's synchronous now
-    from app.services.qdrant_service import get_memory_nodes_by_conversation
+    from app.services.vector_store import get_memory_nodes_by_conversation
     memory_nodes = get_memory_nodes_by_conversation(user_id, str(conversation["id"]))
 
     return ConversationDetail(
@@ -47,30 +47,29 @@ def list_conversations(
     offset: int = 0,
     user_id: uuid.UUID = Depends(get_current_user_id),
 ) -> list[ConversationResponse]:
-    from app.services.supabase_service import SupabaseService
-    res = SupabaseService.select(
+    from app.services.db import DatabaseService as DB
+    res = DB.select(
         "conversations", 
         filters={"user_id": str(user_id)},
         order_by="created_at",
         descending=True
     )
-    # Handle limit/offset manually or add to SupabaseService.select if needed
     items = res.data[offset : offset + limit]
     return [ConversationResponse.model_validate(item) for item in items]
 
 
 @router.get("/{conversation_id}", response_model=ConversationDetail)
 def get_conversation(conversation_id: uuid.UUID, user_id: uuid.UUID = Depends(get_current_user_id)) -> ConversationDetail:
-    from app.services.supabase_service import SupabaseService
-    conversation = SupabaseService.get_by_id("conversations", str(conversation_id))
+    from app.services.db import DatabaseService as DB
+    conversation = DB.get_by_id("conversations", str(conversation_id))
     
     if not conversation or conversation["user_id"] != str(user_id):
         raise HTTPException(status_code=404, detail="Conversation not found")
         
-    from app.services.qdrant_service import get_memory_nodes_by_conversation
+    from app.services.vector_store import get_memory_nodes_by_conversation
     
-    tasks_res = SupabaseService.select("tasks", filters={"source_conversation_id": str(conversation_id)})
-    reminders_res = SupabaseService.select("reminders", filters={"source_conversation_id": str(conversation_id)})
+    tasks_res = DB.select("tasks", filters={"user_id": str(user_id), "source_conversation_id": str(conversation_id)})
+    reminders_res = DB.select("reminders", filters={"user_id": str(user_id), "source_conversation_id": str(conversation_id)})
     memory_nodes = get_memory_nodes_by_conversation(user_id, str(conversation_id))
     
     return ConversationDetail(

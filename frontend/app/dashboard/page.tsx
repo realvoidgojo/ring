@@ -55,7 +55,7 @@ export default function DashboardPage() {
     <div className="p-4 md:p-8 max-w-6xl mx-auto space-y-12 font-sans">
       <header className="space-y-1">
         <h1 className="text-4xl font-bold tracking-tighter text-white">Dashboard</h1>
-        <p className="text-zinc-500 text-sm font-medium">Welcome back. Here's your neural overview.</p>
+        <p className="text-zinc-500 text-sm font-medium">Welcome back. Here&apos;s your neural overview.</p>
       </header>
 
       <div className="grid gap-12">

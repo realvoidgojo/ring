@@ -53,14 +53,14 @@ export default function Hero() {
         <motion.div
           initial={{ opacity: 0, scale: 0.9 }}
           animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.8, delay: 1.5 }}
+          transition={{ duration: 0.3, delay: 0.1 }}
           className="relative z-30"
         >
           <Link
-            href="/login"
+            href="/demo"
             className="px-10 py-4 rounded-full bg-ring-green text-xs font-bold text-black hover:shadow-[0_0_30px_rgba(0,178,156,0.4)] transition-all duration-500 uppercase tracking-[0.2em]"
           >
-            Try Ring Free
+            Try the demo
           </Link>
         </motion.div>
       </div>

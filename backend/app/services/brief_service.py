@@ -1,10 +1,8 @@
 import logging
 from uuid import UUID
-from datetime import datetime, timezone
-from typing import List, Dict, Optional
+from typing import List, Dict
 from groq import AsyncGroq
 from app.core.config import settings
-from app.services.qdrant_service import search_memory_graph
 
 logger = logging.getLogger(__name__)
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.deps import get_current_user_id
@@ -17,8 +16,8 @@ def list_calendar_events(
         if not tools or "list_upcoming_events" not in tools:
             raise HTTPException(status_code=400, detail="Google Calendar not connected")
         return {"events": tools["list_upcoming_events"]()}
-    except Exception as e:
-        raise HTTPException(status_code=401, detail=f"Google Authentication Error: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=401, detail="Google request failed")
 
 @router.post("/calendar/schedule")
 def schedule_calendar_event(
@@ -30,8 +29,8 @@ def schedule_calendar_event(
         if not tools or "schedule_event" not in tools:
             raise HTTPException(status_code=400, detail="Google Calendar not connected")
         return tools["schedule_event"](**event)
-    except Exception as e:
-        raise HTTPException(status_code=401, detail=f"Google Authentication Error: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=401, detail="Google request failed")
 
 @router.get("/drive/search")
 def search_drive(
@@ -43,8 +42,8 @@ def search_drive(
         if not tools or "search_drive_files" not in tools:
             raise HTTPException(status_code=400, detail="Google Drive not connected")
         return {"files": tools["search_drive_files"](query)}
-    except Exception as e:
-        raise HTTPException(status_code=401, detail=f"Google Authentication Error: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=401, detail="Google request failed")
 
 @router.get("/drive/read")
 def read_drive_file(
@@ -56,8 +55,8 @@ def read_drive_file(
         if not tools or "read_drive_file" not in tools:
             raise HTTPException(status_code=400, detail="Google Drive not connected")
         return {"content": tools["read_drive_file"](file_id)}
-    except Exception as e:
-        raise HTTPException(status_code=401, detail=f"Google Authentication Error: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=401, detail="Google request failed")
 
 @router.get("/gmail/list")
 def list_emails(
@@ -68,8 +67,8 @@ def list_emails(
         if not tools or "list_recent_emails" not in tools:
             raise HTTPException(status_code=400, detail="Gmail not connected")
         return {"emails": tools["list_recent_emails"]()}
-    except Exception as e:
-        raise HTTPException(status_code=401, detail=f"Google Authentication Error: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=401, detail="Google request failed")
 
 @router.post("/gmail/draft")
 def draft_gmail(
@@ -84,5 +83,5 @@ def draft_gmail(
         if isinstance(result, dict) and "error" in result:
             raise HTTPException(status_code=400, detail=result["error"])
         return result
-    except Exception as e:
-        raise HTTPException(status_code=401, detail=f"Google Authentication Error: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=401, detail="Google request failed")

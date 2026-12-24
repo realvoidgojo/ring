@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Calendar, Mail, ChevronRight, Check, AlertCircle } from "lucide-react";
-import { getGoogleAuthUrl, getGoogleStatus, updateGoogleSettings, disconnectGoogle, syncTokens, getNotionStatus, getNotionAuthUrl, disconnectNotion } from "@/lib/api";
+import { Calendar, Mail, Folder, Check } from "lucide-react";
+import { getGoogleAuthUrl, getGoogleStatus, updateGoogleSettings, disconnectGoogle, getNotionStatus, getNotionAuthUrl, disconnectNotion } from "@/lib/api";
 import { isDemoUser, getRealUserId, MOCK_USER_ID } from "@/lib/user";
-import { supabase } from "@/lib/supabase";
 
 
 export default function AppsPage() {
@@ -22,22 +21,6 @@ export default function AppsPage() {
       try {
         const userId = await getRealUserId() || MOCK_USER_ID;
         
-        // --- Sync Google Tokens if available in Supabase Session ---
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session?.provider_token) {
-          console.log("Syncing Google tokens to backend (background)...");
-          // Run in background without awaiting to prevent blocking the UI
-          syncTokens(userId, session.provider_token, session.provider_refresh_token || undefined)
-            .then(() => {
-              console.log("Token sync successful");
-              // Refresh status after sync to ensure UI is up to date
-              return getGoogleStatus(userId);
-            })
-            .then(data => data && setStatus(data))
-            .catch(e => console.error("Failed to sync Google tokens to backend:", e));
-        }
-        // -----------------------------------------------------------
-
         const data = await getGoogleStatus(userId);
         setStatus(data);
 
@@ -58,22 +41,10 @@ export default function AppsPage() {
       return;
     }
     try {
-      // Use Supabase OAuth to link the account, ensuring tokens are captured in the session
-      // This is more reliable in production than the native backend flow.
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          scopes: 'https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/drive.readonly',
-          redirectTo: `${window.location.origin}/dashboard/apps`,
-          queryParams: {
-            access_type: 'offline',
-            prompt: 'consent',
-          }
-        }
-      });
-      if (error) throw error;
+      const data = await getGoogleAuthUrl(await getRealUserId() || MOCK_USER_ID);
+      window.location.assign(data.url);
     } catch (err) {
-      console.error("Failed to link Google via Supabase:", err);
+      console.error("Failed to link Google Workspace:", err);
       alert("Failed to initiate Google connection");
     }
   };
@@ -109,22 +80,27 @@ export default function AppsPage() {
 
   const toggleSetting = async (key: string) => {
     const newVal = !status[key];
-    setStatus({ ...status, [key]: newVal });
+
     const userId = await getRealUserId() || MOCK_USER_ID;
-    await updateGoogleSettings(userId, { [key]: newVal ? 1 : 0 });
+    try {
+      await updateGoogleSettings(userId, { [key]: newVal });
+      setStatus(await getGoogleStatus(userId));
+    } catch {
+      alert("Couldn’t change access. Please reconnect Google.");
+    }
   };
 
-  if (loading) return <div className="p-8 text-zinc-500">Loading integrations...</div>;
+  if (loading) return <div className="p-8 text-zinc-400">Loading integrations...</div>;
 
   return (
     <div className="p-8 max-w-5xl mx-auto space-y-12 font-sans">
       <header className="space-y-2">
-        <h1 className="text-3xl font-bold tracking-tight text-zinc-100">Workspace Integrations</h1>
+        <h1 className="text-3xl font-bold tracking-tight text-zinc-100">Connected apps</h1>
         <p className="text-zinc-400">Manage how Ring interacts with your Google accounts.</p>
       </header>
 
       {/* Connection Card */}
-      <div className="bg-ringcard border border-ringborder/50 rounded-[32px] p-8 overflow-hidden relative group">
+      <div className="bg-ringcard border border-ringborder/50 rounded-2xl p-8 overflow-hidden relative group">
         <div className="absolute top-0 right-0 w-64 h-64 bg-ringaccent/5 blur-3xl -mr-32 -mt-32 pointer-events-none" />
         
         <div className="flex flex-col md:flex-row gap-8 items-center justify-between relative">
@@ -140,22 +116,22 @@ export default function AppsPage() {
               </div>
               <div>
                 <h2 className="text-xl font-bold text-zinc-100">Google Workspace</h2>
-                <p className="text-xs font-bold text-ringaccent uppercase tracking-widest">
-                  {status?.connected ? "Securely Connected" : "Not Linked"}
+                <p className="text-xs font-bold text-ringaccent ">
+                  {status?.connected ? "Connected" : "Not Linked"}
                 </p>
               </div>
             </div>
             <p className="text-sm text-zinc-400 leading-relaxed">
-              Enable Ring to access your calendar, files, and emails. We use industry-standard OAuth 2.0 to ensure your data stays private and secure.
+              Google will ask for Calendar, Drive and Gmail access. You can turn off individual services here or revoke access in your Google account.
             </p>
           </div>
 
           {!status?.connected ? (
             <button 
               onClick={handleConnect}
-              className="px-8 py-3 bg-ringaccent text-black font-bold rounded-2xl hover:scale-105 transition-all active:scale-95"
+              className="px-8 py-3 bg-ringaccent text-black font-bold rounded-2xl hover:opacity-90"
             >
-              Link Account
+              Connect Google
             </button>
           ) : (
             <div className="flex flex-col gap-3">
@@ -165,7 +141,7 @@ export default function AppsPage() {
               </div>
               <button 
                 onClick={onDisconnect}
-                className="text-xs font-bold text-zinc-500 hover:text-red-400 transition-colors uppercase tracking-widest text-center"
+                className="text-xs font-bold text-zinc-400 hover:text-red-400 transition-colors  text-center"
               >
                 Disconnect
               </button>
@@ -176,8 +152,9 @@ export default function AppsPage() {
         {status?.connected && (
           <div className="mt-12 grid gap-4 md:grid-cols-3">
             {[
-              { key: "enabled_calendar", icon: Calendar, label: "Calendar", desc: "List & Schedule Events" },
-              { key: "enabled_mail", icon: Mail, label: "Gmail", desc: "Read & Draft Replies" },
+              { key: "enabled_calendar", icon: Calendar, label: "Calendar", desc: "Manage events" },
+              { key: "enabled_drive", icon: Folder, label: "Drive", desc: "Search, read and manage files" },
+              { key: "enabled_mail", icon: Mail, label: "Gmail", desc: "Read, draft, send and trash mail" },
             ].map((srv) => (
               <div key={srv.key} className="p-6 bg-zinc-900/50 rounded-3xl border border-white/5 space-y-4">
                 <div className="flex justify-between items-start">
@@ -185,7 +162,7 @@ export default function AppsPage() {
                     <srv.icon className="w-5 h-5 text-zinc-300" />
                   </div>
                   <button 
-                    onClick={() => toggleSetting(srv.key)}
+                    aria-label={srv.label} role="switch" aria-checked={!!status[srv.key]} onClick={() => toggleSetting(srv.key)}
                     className={`w-12 h-6 rounded-full relative transition-all duration-300 ${status[srv.key] ? 'bg-ringaccent' : 'bg-zinc-700'}`}
                   >
                     <div className={`absolute top-1 w-4 h-4 rounded-full bg-white transition-all duration-300 shadow-sm ${status[srv.key] ? 'left-[26px]' : 'left-1'}`} />
@@ -193,7 +170,7 @@ export default function AppsPage() {
                 </div>
                 <div>
                   <h3 className="font-bold text-zinc-100">{srv.label}</h3>
-                  <p className="text-[11px] text-zinc-500 font-medium">{srv.desc}</p>
+                  <p className="text-[11px] text-zinc-400 font-medium">{srv.desc}</p>
                 </div>
               </div>
             ))}
@@ -202,7 +179,7 @@ export default function AppsPage() {
       </div>
 
       {/* Notion Connection Card */}
-      <div className="bg-ringcard border border-ringborder/50 rounded-[32px] p-8 overflow-hidden relative group">
+      <div className="bg-ringcard border border-ringborder/50 rounded-2xl p-8 overflow-hidden relative group">
         <div className="absolute top-0 right-0 w-64 h-64 bg-purple-500/5 blur-3xl -mr-32 -mt-32 pointer-events-none" />
         
         <div className="flex flex-col md:flex-row gap-8 items-center justify-between relative">
@@ -215,13 +192,13 @@ export default function AppsPage() {
               </div>
               <div>
                 <h2 className="text-xl font-bold text-zinc-100">Notion Workspace</h2>
-                <p className="text-xs font-bold text-ringaccent uppercase tracking-widest text-purple-400">
-                  {notionStatus?.connected ? "Securely Connected" : "Not Linked"}
+                <p className="text-xs font-bold text-purple-400">
+                  {notionStatus?.connected ? "Connected" : "Not Linked"}
                 </p>
               </div>
             </div>
             <p className="text-sm text-zinc-400 leading-relaxed">
-              Enable Ring to read and write notes to your Notion workspace. Perfect for saving conversational summaries and ideas automatically.
+              Choose which pages Ring can read and edit.
             </p>
           </div>
 
@@ -230,7 +207,7 @@ export default function AppsPage() {
               onClick={handleConnectNotion}
               className="px-8 py-3 bg-purple-500/20 text-purple-300 border border-purple-500/30 font-bold rounded-2xl hover:bg-purple-500/30 transition-all active:scale-95 whitespace-nowrap"
             >
-              Link Account
+              Connect Notion
             </button>
           ) : (
             <div className="flex flex-col gap-3 items-end">
@@ -240,7 +217,7 @@ export default function AppsPage() {
               </div>
               <button 
                 onClick={onDisconnectNotion}
-                className="text-xs font-bold text-zinc-500 hover:text-red-400 transition-colors uppercase tracking-widest text-center pr-2"
+                className="text-xs font-bold text-zinc-400 hover:text-red-400 transition-colors  text-center pr-2"
               >
                 Disconnect
               </button>
@@ -249,17 +226,6 @@ export default function AppsPage() {
         </div>
       </div>
 
-      {!status?.connected && (
-        <div className="flex gap-4 p-6 bg-ringaccent/5 border border-ringaccent/10 rounded-[28px] text-ringaccent">
-           <AlertCircle className="w-6 h-6 flex-shrink-0" />
-           <div className="space-y-1">
-             <p className="text-sm font-bold">Heads up!</p>
-             <p className="text-xs leading-relaxed opacity-80">
-               Integrating your workspace allows Ring to automatically resolve dates, find relevant files during conversations, and help you draft emails without context-switching.
-             </p>
-           </div>
-        </div>
-      )}
     </div>
   );
 }

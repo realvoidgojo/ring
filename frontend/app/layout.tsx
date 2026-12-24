@@ -1,7 +1,6 @@
 import "./globals.css";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { ReminderToast } from "@/components/ReminderToast";
 import { Montserrat } from "next/font/google";
 
 const montserrat = Montserrat({ subsets: ["latin"], variable: "--font-montserrat" });
@@ -20,7 +19,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en" className={`${montserrat.variable}`}>
       <body className="antialiased font-sans">
         {children}
-        <ReminderToast />
       </body>
     </html>
   );

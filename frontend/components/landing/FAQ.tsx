@@ -5,30 +5,11 @@ import { motion, AnimatePresence } from "framer-motion";
 import { ChevronDown, Plus } from "lucide-react";
 
 const faqs = [
-  {
-    q: "Is my data private?",
-    a: "100% privacy-first. We use local encryption and secure processing. You own your memories; we never sell or train on your private data.",
-  },
-  {
-    q: "Does Ring work offline?",
-    a: "Voice capture works fully offline. Your memories will sync securely once you're back online, ensuring no moment is lost due to connectivity.",
-  },
-  {
-    q: "What integrations do you have?",
-    a: "We currently support Google Mail and Calendar. Notion and Slack integrations are launching soon, with a public API for custom workflows.",
-  },
-  {
-    q: "Can I delete memories?",
-    a: "Yes, you have full control. You can delete specific conversation snippets or wipe your entire memory graph at any time with a single click.",
-  },
-  {
-    q: "Is there a free trial?",
-    a: "Yes, we have a forever-free starter plan for individual users to experience the power of temporal memory before scaling up.",
-  },
-  {
-    q: "How does 'Temporal Intelligence' work?",
-    a: "Ring's engine models human forgetting curves, surfacing information when it's most likely to be relevant based on your current calendar and activity.",
-  },
+  { q: "Can I try Ring without signing in?", a: "Yes. The guided demo uses scripted replies and keeps the sample draft in this tab. It sends no email." },
+  { q: "Does voice work offline?", a: "Browser speech recognition may use an online service. Live AI replies and connected apps need internet access." },
+  { q: "Which apps can I connect?", a: "After signing in, connect Google Calendar, Drive, Gmail or Notion in My Apps. Review proposed actions before confirming them." },
+  { q: "What happens to my conversations?", a: "You can save browser conversations to your account. Vapi calls save automatically when they end. Ring uses AI providers to extract tasks and memories." },
+  { q: "Do I need Vapi credits?", a: "Browser voice and typing work without Vapi. Optional Vapi calls use credits." },
 ];
 
 export default function FAQ() {

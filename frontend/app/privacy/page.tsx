@@ -17,17 +17,17 @@ export default function PrivacyPage() {
 
         <h2 className="text-xl font-bold text-white pt-4">1. Data Collection</h2>
         <p>
-          We collect voice transcripts, extracted tasks, and reminders to provide our services. When you connect Google Workspace, we access your calendar and emails only to perform actions you explicitly request.
+          We collect voice transcripts, extracted tasks, and reminders to provide our services. When you connect Google Workspace, we access your calendar, Drive files and emails only to perform actions you explicitly request.
         </p>
 
         <h2 className="text-xl font-bold text-white pt-4">2. Data Security</h2>
         <p>
-          All data is encrypted in transit and at rest. We use industry-standard OAuth 2.0 for third-party integrations, ensuring we never store your passwords.
+          Ring stores connection tokens in its database so it can access linked services. Disconnect apps in My Apps and revoke permissions with the provider to end access.
         </p>
 
         <h2 className="text-xl font-bold text-white pt-4">3. Data Sharing</h2>
         <p>
-          We do not sell your personal data to third parties. Data is only shared with service providers (like Vapi or Google) as necessary to provide the assistant's functionality.
+          Google OAuth handles sign-in and Prisma Postgres stores application data. Groq processes chat and extraction requests. Google processes embeddings. Browser speech may use a remote recognition service. Optional Vapi calls send audio to Vapi and its configured providers.
         </p>
       </section>
 

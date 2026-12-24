@@ -15,11 +15,11 @@ def list_tasks(
     status: str | None = Query(default=None),
     user_id: uuid.UUID = Depends(get_current_user_id),
 ) -> list[TaskResponse]:
-    from app.services.supabase_service import SupabaseService
+    from app.services.db import DatabaseService as DB
     filters = {"user_id": str(user_id)}
     if status:
         filters["status"] = status
-    res = SupabaseService.select("tasks", filters=filters)
+    res = DB.select("tasks", filters=filters)
     return [TaskResponse.model_validate(item) for item in res.data]
 
 
@@ -35,8 +35,8 @@ def create_task(payload: TaskCreate, user_id: uuid.UUID = Depends(get_current_us
         "source_conversation_id": str(payload.linked_conversation_id) if payload.linked_conversation_id else None,
     }
     
-    from app.services.supabase_service import SupabaseService
-    res = SupabaseService.upsert("tasks", task_data)
+    from app.services.db import DatabaseService as DB
+    res = DB.upsert("tasks", task_data)
     return TaskResponse.model_validate(res.data[0])
 
 
@@ -46,22 +46,22 @@ def patch_task(task_id: uuid.UUID, payload: TaskPatch, user_id: uuid.UUID = Depe
     if "due_date" in updates and updates["due_date"]:
         updates["due_date"] = updates["due_date"].isoformat()
 
-    from app.services.supabase_service import SupabaseService
+    from app.services.db import DatabaseService as DB
     # Check ownership
-    existing = SupabaseService.get_by_id("tasks", str(task_id))
+    existing = DB.get_by_id("tasks", str(task_id))
     if not existing or existing["user_id"] != str(user_id):
         raise HTTPException(status_code=404, detail="Task not found")
     
-    res = SupabaseService.update("tasks", str(task_id), updates)
+    res = DB.update("tasks", str(task_id), updates)
     return TaskResponse.model_validate(res.data[0])
 
 
 @router.delete("/{task_id}")
 def delete_task(task_id: uuid.UUID, user_id: uuid.UUID = Depends(get_current_user_id)):
-    from app.services.supabase_service import SupabaseService
-    existing = SupabaseService.get_by_id("tasks", str(task_id))
+    from app.services.db import DatabaseService as DB
+    existing = DB.get_by_id("tasks", str(task_id))
     if not existing or existing["user_id"] != str(user_id):
         raise HTTPException(status_code=404, detail="Task not found")
-    SupabaseService.delete("tasks", str(task_id))
+    DB.delete("tasks", str(task_id))
     return {"ok": True}
 

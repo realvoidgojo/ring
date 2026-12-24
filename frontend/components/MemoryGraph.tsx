@@ -78,7 +78,7 @@ export function MemoryGraph({
       const seenLabels = new Set();
       
       typedForCat.forEach(n => {
-        items.push({ id: n.id, label: n.text, source: "qdrant", data: n });
+        items.push({ id: n.id, label: n.text, source: "pgvector", data: n });
         seenLabels.add(n.text.toLowerCase());
       });
 
@@ -112,7 +112,7 @@ export function MemoryGraph({
           x: cx + Math.cos(subAngle) * subRadius,
           y: cy + Math.sin(subAngle) * subRadius,
           color: cat.color,
-          raw: item.data // Store raw Qdrant data for editing
+          raw: item.data // Store raw memory data for editing
         });
         newEdges.push({ source: catId, target: itemId });
       });

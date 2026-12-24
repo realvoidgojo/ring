@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import datetime
-import json
-import re
 from typing import Any
 from fastapi import HTTPException
 from app.services.google_service import GoogleService

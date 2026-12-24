@@ -30,7 +30,6 @@ async def schedule_event_route(
         timezone_str = data.get("timezone", "UTC")
         
         if event_data:
-            logger.info(f"Using provided event_data: {event_data}")
             extracted_data = event_data
         else:
             extracted_data = await extract_event_details_via_groq(transcript, timezone_str=timezone_str)
@@ -64,7 +63,7 @@ async def schedule_event_route(
                 start_time = ev.get("date")
 
             if not start_time:
-                logger.error(f"Failed to extract start_time. Data: {ev}")
+                logger.error("Failed to extract start time")
                 raise HTTPException(status_code=400, detail="Start time is missing for an event.")
 
             end_time = ev.get("end_time") or ev.get("end")
@@ -105,4 +104,4 @@ async def schedule_event_route(
     except Exception as e:
         logger.error(f"Event creation failed: {str(e)}", exc_info=True)
         # Propagate the error strictly as requested
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail="Provider request failed")

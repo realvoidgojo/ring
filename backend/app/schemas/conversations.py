@@ -9,7 +9,7 @@ from app.schemas.common import ORMModel
 
 
 class ConversationCreate(BaseModel):
-    transcript: str = Field(min_length=1)
+    transcript: str = Field(min_length=1, max_length=40000)
     duration_seconds: int | None = None
     tags: list[str] | None = None
     timezone: str | None = None

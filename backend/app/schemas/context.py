@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import uuid
 from pydantic import BaseModel, Field
 
 
 class ContextRetrieveRequest(BaseModel):
     query: str = Field(min_length=1)
-    user_id: uuid.UUID
-    limit: int = 5
+    limit: int = Field(default=5, ge=1, le=50)
 
 
 class ContextChunk(BaseModel):

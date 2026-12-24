@@ -19,7 +19,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { patchTask, deleteTask } from "@/lib/api";
 import type { Task } from "@/lib/types";
 import { getRealUserId, MOCK_USER_ID, isDemoUser } from "@/lib/user";
-import { supabase } from "@/lib/supabase";
+
 
 const columns: Array<{ key: Task["status"]; label: string }> = [
   { key: "todo", label: "To Do" },
@@ -30,71 +30,11 @@ const columns: Array<{ key: Task["status"]; label: string }> = [
 export function TaskKanban({ initialTasks }: { initialTasks: Task[] }) {
   const [tasks, setTasks] = useState(initialTasks);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [userId, setUserId] = useState<string | null>(null);
-
-  useEffect(() => {
-    async function getUserId() {
-      const id = await getRealUserId();
-      setUserId(id);
-    }
-    getUserId();
-  }, []);
-
   // Sync state when initialTasks changes (e.g. on navigation)
   useEffect(() => {
     setTasks(initialTasks);
   }, [initialTasks]);
 
-  // Realtime Subscription
-  useEffect(() => {
-    if (!userId || isDemoUserSync()) return;
-
-    const channelName = `kanban-tasks-${userId}`;
-    
-    // Clean up any existing channel with this name first
-    const existingChannel = supabase.getChannels().find(c => c.topic === `realtime:${channelName}`);
-    if (existingChannel) {
-      supabase.removeChannel(existingChannel);
-    }
-
-    const channel = supabase
-      .channel(channelName)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "tasks",
-          filter: `user_id=eq.${userId}`,
-        },
-        (payload) => {
-          if (payload.eventType === "INSERT") {
-            const newTask = payload.new as Task;
-            setTasks((prev) => {
-              if (prev.some(t => t.id === newTask.id)) return prev;
-              return [newTask, ...prev];
-            });
-          } else if (payload.eventType === "UPDATE") {
-            const updatedTask = payload.new as Task;
-            setTasks((prev) => prev.map(t => t.id === updatedTask.id ? updatedTask : t));
-          } else if (payload.eventType === "DELETE") {
-            setTasks((prev) => prev.filter(t => t.id !== payload.old.id));
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [userId]);
-
-  // Helper for sync check
-  function isDemoUserSync() {
-    if (typeof window === "undefined") return false;
-    return localStorage.getItem("ring_demo_mode") === "true";
-  }
-  
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: {

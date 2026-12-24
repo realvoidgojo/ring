@@ -6,12 +6,13 @@ import { usePathname, useRouter } from "next/navigation";
 import { MessageSquare, Mic, RotateCcw, Box, CheckSquare, Brain, LogOut, Menu, X, Bell, Calendar, FileText, LayoutGrid, MoreHorizontal } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { getRealUserId, MOCK_USER_ID } from "@/lib/user";
-import { supabase } from "@/lib/supabase";
-import { syncTokens, getProfile } from "@/lib/api";
+import { clearSession } from "@/lib/auth";
+import { listReminders, getProfile } from "@/lib/api";
 import { OnboardingModal } from "@/components/OnboardingModal";
 
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
+  const [due, setDue] = useState<string[]>([]);
   const pathname = usePathname();
   const router = useRouter();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -28,44 +29,29 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   };
 
   const logout = async () => {
-    try {
-      await supabase.auth.signOut();
-      localStorage.clear();
-      // Clear all cookies
-      document.cookie.split(";").forEach((c) => {
-        document.cookie = c
-          .replace(/^ +/, "")
-          .replace(/=.*/, "=;expires=" + new Date().toUTCString() + ";path=/");
-      });
-      router.push("/");
-    } catch (err) {
-      console.error("Logout failed:", err);
-      localStorage.clear();
-      router.push("/");
-    }
+    clearSession();
+    localStorage.clear();
+    router.push("/");
   };
 
   useEffect(() => {
-    // Request notification permission
-    if (typeof window !== "undefined" && "Notification" in window) {
-      if (Notification.permission === "default") {
-        Notification.requestPermission();
-      }
-    }
-
-    let ws: WebSocket | null = null;
-    let authSub: any = null;
-
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let disposed = false;
     const init = async () => {
-      // Get base URL and default to the Render backend provided by user
-      const base = (process.env.NEXT_PUBLIC_API_BASE_URL || "https://ring-main-69v8.onrender.com").replace(/\/$/, "");
-      
-      // Ping the backend to wake up the free tier instance
-      fetch(`${base}/`).catch(err => console.log("Backend wake-up ping error:", err));
-
       const userId = await getRealUserId();
       if (!userId || userId === MOCK_USER_ID) return;
 
+      const check = async () => {
+        if (disposed || document.hidden) return;
+        try {
+          const rows = await listReminders(userId);
+          const titles = rows.filter(r => r.status === "pending" && Date.parse(r.remind_at) <= Date.now()).map(r => r.title);
+          if (!disposed) setDue(titles);
+        } catch { /* Try again when the dashboard is active. */ }
+      };
+      if (disposed) return;
+      void check();
+      timer = setInterval(check, 60000);
       // Fetch Profile
       try {
         const prof = await getProfile();
@@ -77,45 +63,15 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         console.error("Failed to fetch profile", err);
       }
 
-      const protocol = base.startsWith("https") ? "wss:" : "ws:";
-      const host = base.replace(/^https?:\/\//, "");
-
-      // Connect to notification websocket
-      ws = new WebSocket(`${protocol}//${host}/api/ws/notifications/${userId}`);
-
-      ws.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          console.log("DEBUG: Received notification:", data);
-
-          if (data.type === "reminder" && "Notification" in window && Notification.permission === "granted") {
-            new Notification("Ring Reminder", {
-              body: data.title,
-              icon: "/favicon.ico",
-            });
-          }
-        } catch (err) {
-          console.error("Failed to parse notification", err);
-        }
-      };
-
-      ws.onclose = () => {
-        console.log("DEBUG: Notification websocket closed");
-      };
     };
-
     init();
-
-    return () => {
-      if (ws) ws.close();
-      if (authSub) authSub.unsubscribe();
-    };
-  }, []);
+    return () => { disposed = true; clearInterval(timer); };
+    }, []);
 
 
   const navLinks = [
     { href: "/dashboard", icon: MessageSquare, label: "Conversations" },
-    { href: "/dashboard/record", icon: Mic, label: "Record" },
+    { href: "/dashboard/record", icon: Mic, label: "Talk to Ring" },
     { href: "/dashboard/journal", icon: RotateCcw, label: "Journal" },
   ];
 
@@ -131,7 +87,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   const mobileNavLinks = [
     { href: "/dashboard", icon: MessageSquare, label: "Home" },
     { href: "/dashboard/journal", icon: RotateCcw, label: "Journal" },
-    { href: "/dashboard/record", icon: Mic, label: "Record" },
+    { href: "/dashboard/record", icon: Mic, label: "Talk to Ring" },
     { href: "/dashboard/memory", icon: Brain, label: "Memory" },
   ];
 
@@ -190,7 +146,8 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
 
       {/* Main Content Area */}
       <main className="flex-1 relative h-full overflow-y-auto pb-24 md:pb-0">
-        {children}
+        {due.length > 0 && <Link href="/dashboard/reminders" role="status" className="block p-3 text-amber-200">Due now · {due.join(", ")}</Link>}
+          {children}
       </main>
 
       {/* Mobile Bottom Nav */}

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import uuid
-from typing import List, Optional
+from typing import List
 
 from fastapi import APIRouter, Depends
 
 from app.api.deps import get_current_user_id
 from app.schemas.memory import MemoryProfileResponse, MemoryNodeUpdate, MemoryNodeResponse
-from app.services.qdrant_service import get_user_profile, delete_memory_node, update_memory_node, search_memory_graph
+from app.services.vector_store import get_user_profile, delete_memory_node, update_memory_node, search_memory_graph
 
 router = APIRouter(prefix="/memory")
 

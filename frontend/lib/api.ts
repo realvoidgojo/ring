@@ -1,8 +1,9 @@
 import type { Conversation, Reminder, Task } from "@/lib/types";
 import { getAuthToken } from "./user";
+import { clearSession } from "./auth";
 
 
-const API_URL_DEFAULT = "https://ring-main-69v8.onrender.com";
+const API_URL_DEFAULT = "http://localhost:8000";
 const API = (process.env.NEXT_PUBLIC_API_BASE_URL || API_URL_DEFAULT).replace(/\/$/, "");
 
 if (typeof window !== "undefined") {
@@ -61,6 +62,9 @@ async function apiFetch(path: string, options: RequestInit = {}) {
     clearTimeout(timeoutId);
 
     if (!res.ok) {
+      if (res.status === 401 && typeof window !== "undefined") {
+        clearSession();
+      }
       let detail = "";
       try {
         detail = await res.text();
@@ -69,7 +73,7 @@ async function apiFetch(path: string, options: RequestInit = {}) {
       }
       throw new Error(`API Error (${res.status}): ${detail || res.statusText}`);
     }
-    return res.json();
+    return res.status === 204 ? null : res.json();
   } catch (err: any) {
     clearTimeout(timeoutId);
     if (err instanceof TypeError) {
@@ -181,7 +185,7 @@ export async function retrieveContext(userId: string, query: string) {
   return apiFetch("/api/context/retrieve", {
     method: "POST",
     headers: await getAuthHeaders(),
-    body: JSON.stringify({ user_id: userId, query, limit: 5 })
+    body: JSON.stringify({ query, limit: 5 })
   });
 }
 
@@ -243,15 +247,8 @@ export async function draftEmail(userId: string, email: any) {
   });
 }
 
-export async function syncTokens(userId: string, providerToken: string, providerRefreshToken?: string) {
-  return apiFetch("/api/auth/sync_tokens", {
-    method: "POST",
-    headers: await getAuthHeaders(),
-    body: JSON.stringify({ 
-      provider_token: providerToken, 
-      provider_refresh_token: providerRefreshToken 
-    })
-  });
+export async function postAuthenticated(path: string, payload: unknown) {
+  return apiFetch(path, { method: "POST", headers: await getAuthHeaders(), body: JSON.stringify(payload) });
 }
 
 export async function disconnectGoogle(userId: string) {

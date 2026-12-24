@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Mic, Calendar, ChevronRight } from "lucide-react";
-import { RingVoiceButton } from "@/components/RingVoiceButton";
+import { Assistant } from "@/components/Assistant";
 import { isDemoUser, getRealUserId, MOCK_USER_ID } from "@/lib/user";
 import { MOCK_CONVERSATIONS } from "@/lib/demoData";
 import { listConversations } from "@/lib/api";
@@ -76,12 +76,12 @@ export default function JournalPage() {
         <div className="space-y-3 relative">
           <h2 className="text-2xl font-bold text-zinc-100">Ready to talk about your day?</h2>
           <p className="text-zinc-400 max-w-md mx-auto leading-relaxed">
-            Speaking your thoughts helps in processing emotions and identifying patterns. Your AI soulmate is listening.
+            Save a conversation to add it to your journal.
           </p>
         </div>
 
-        <div className="pt-4 scale-75">
-          <RingVoiceButton tags={["journal"]} />
+        <div className="pt-4">
+          <Assistant tag="journal" />
         </div>
       </div>
 

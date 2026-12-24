@@ -1,0 +1,95 @@
+name: Backend CI and Cloud Run Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "db/**"
+      - ".github/workflows/deploy-backend.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - "db/**"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Run backend tests
+        working-directory: backend
+        run: python -m pytest -q
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run Postgres and pgvector migration smoke test
+        run: |
+          npm install --prefix db/tests --no-save @electric-sql/pglite @electric-sql/pglite-pgvector
+          node db/tests/smoke.mjs
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && vars.GCP_PROJECT_ID != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Apply database schema migrations
+        if: secrets.DATABASE_URL != ''
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python -m pip install -r requirements.txt
+          python -m app.db.migrate
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy backend to Cloud Run
+        run: |
+          gcloud run deploy "${{ vars.CLOUD_RUN_SERVICE || 'ring-api' }}" \
+            --project "${{ vars.GCP_PROJECT_ID }}" \
+            --source backend \
+            --region "${{ vars.GCP_REGION || 'us-central1' }}" \
+            --allow-unauthenticated \
+            --min-instances 0 \
+            --max-instances 1 \
+            --cpu 1 \
+            --memory 512Mi \
+            --concurrency 10 \
+            --timeout 120 \
+            --cpu-throttling \
+            --set-env-vars "FRONTEND_ORIGIN=${{ vars.FRONTEND_ORIGIN }},GOOGLE_LOGIN_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/auth/callback,GOOGLE_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/connect/google,NOTION_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/connect/notion" \
+            --set-secrets "DATABASE_URL=ring-database-url:latest,AUTH_SECRET=ring-auth-secret:latest,GROQ_API_KEY=ring-groq:latest,GEMINI_API_KEY=ring-gemini:latest,GOOGLE_CLIENT_ID=ring-google-client-id:latest,GOOGLE_CLIENT_SECRET=ring-google-client-secret:latest"

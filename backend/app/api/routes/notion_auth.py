@@ -1,13 +1,15 @@
-from __future__ import annotations
+from uuid import UUID
+from app.services.pending import reserve, consume
+
 
 import httpx
 import base64
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import RedirectResponse
+from fastapi import Body
 
 from app.api.deps import get_current_user_id
 from app.core.config import settings
-from app.services.supabase_service import SupabaseService
+from app.services.db import DatabaseService as DB
 
 router = APIRouter(prefix="/auth/notion")
 
@@ -18,20 +20,13 @@ def authorize_notion(
     if not settings.notion_client_id:
         raise HTTPException(status_code=400, detail="Notion OAuth is not configured")
         
-    url = f"https://api.notion.com/v1/oauth/authorize?client_id={settings.notion_client_id}&response_type=code&owner=user&redirect_uri={settings.notion_redirect_uri}&state={str(user_id)}"
+    state = reserve(user_id, "notion", {})
+    url = f"https://api.notion.com/v1/oauth/authorize?client_id={settings.notion_client_id}&response_type=code&owner=user&redirect_uri={settings.notion_redirect_uri}&state={state}"
     return {"url": url}
 
-@router.get("/callback")
-def notion_callback(
-    code: str,
-    state: str = None,
-):
-    from uuid import UUID
-    try:
-        user_id = UUID(state) if state else UUID("00000000-0000-0000-0000-000000000000")
-    except:
-        user_id = UUID("00000000-0000-0000-0000-000000000000")
-
+@router.post("/callback")
+def callback(state: UUID, code: str = Body(embed=True), user_id=Depends(get_current_user_id)):
+    consume(user_id, "notion", state)
     if not settings.notion_client_id or not settings.notion_client_secret:
         raise HTTPException(status_code=500, detail="Notion OAuth is not configured")
 
@@ -69,19 +64,19 @@ def notion_callback(
             # Remove keys with None values in case they're missing
             token_data = {k: v for k, v in token_data.items() if v is not None}
             
-            SupabaseService.sync_notion_token(str(user_id), token_data)
+            DB.sync_notion_token(str(user_id), token_data)
     except Exception as e:
         print(f"Notion OAuth error: {e}")
-        return RedirectResponse(url=f"{settings.frontend_origin}/dashboard/apps?status=error")
+        raise HTTPException(400, "Connection failed")
 
     # Redirect back to apps page
-    return RedirectResponse(url=f"{settings.frontend_origin}/dashboard/apps?status=success")
+    return {"ok": True}
 
 @router.get("/status")
 def notion_status(
     user_id = Depends(get_current_user_id),
 ):
-    token = SupabaseService.get_notion_token(str(user_id))
+    token = DB.get_notion_token(str(user_id))
     return {
         "connected": bool(token),
         "workspace_name": token.get("workspace_name") if token else None,
@@ -91,5 +86,5 @@ def notion_status(
 def disconnect_notion(
     user_id = Depends(get_current_user_id),
 ):
-    SupabaseService.delete_notion_token(str(user_id))
+    DB.delete_notion_token(str(user_id))
     return {"ok": True}

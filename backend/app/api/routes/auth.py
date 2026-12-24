@@ -1,76 +1,160 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import logging
+import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token as google_id_token
+from google_auth_oauthlib.flow import Flow
 from pydantic import BaseModel
 
-from app.api.deps import get_current_user_id
+from app.api.deps import create_access_token, get_current_user_id
 from app.core.config import settings
+from app.services.db import DatabaseService as DB
+from app.services.pending import consume, reserve
 
-from app.services.google_service import SCOPES
+logger = logging.getLogger(__name__)
 
+LOGIN_SCOPES = [
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/userinfo.profile",
+]
+
+public_router = APIRouter(prefix="/auth")
 router = APIRouter(prefix="/auth")
 
-class TokenSyncRequest(BaseModel):
-    provider_token: str
-    provider_refresh_token: str | None = None
 
-@router.post("/sync_tokens")
-def sync_tokens(
-    req: TokenSyncRequest,
-    user_id: uuid.UUID = Depends(get_current_user_id),
-):
-    """
-    Endpoint called by the frontend immediately after a successful Supabase Google OAuth login.
-    Syncs the provider tokens to the backend database.
-    """
-    if user_id == uuid.UUID("00000000-0000-0000-0000-000000000000"):
-        raise HTTPException(status_code=401, detail="Cannot sync tokens for guest user")
+def _login_flow(verifier: str) -> Flow:
+    if not settings.google_client_id or not settings.google_client_secret:
+        raise HTTPException(503, "Google OAuth is not configured")
+    flow = Flow.from_client_config(
+        client_config={
+            "web": {
+                "client_id": settings.google_client_id,
+                "client_secret": settings.google_client_secret,
+                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                "token_uri": "https://oauth2.googleapis.com/token",
+            }
+        },
+        scopes=LOGIN_SCOPES,
+        code_verifier=verifier,
+        autogenerate_code_verifier=False,
+    )
+    flow.redirect_uri = settings.google_login_redirect_uri
+    return flow
 
-    # Prepare token data for Supabase
-    token_data = {
-        "access_token": req.provider_token,
-        "token_uri": "https://oauth2.googleapis.com/token",
-        "client_id": settings.google_client_id or "",
-        "client_secret": settings.google_client_secret or "",
-        "scopes": SCOPES,
-        "expiry": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
-        "enabled_calendar": 1,
-        "enabled_mail": 1,
-        "enabled_drive": 1
+
+@public_router.get("/config")
+def auth_config():
+    return {
+        "google_login_enabled": bool(
+            settings.google_client_id
+            and settings.google_client_secret
+            and settings.auth_secret
+        )
     }
-    
-    if req.provider_refresh_token:
-        token_data["refresh_token"] = req.provider_refresh_token
 
+
+@public_router.get("/login/google")
+def login_google():
+    if not settings.auth_secret:
+        raise HTTPException(503, "Authentication secret is not configured")
+    verifier = secrets.token_urlsafe(64)
+    flow = _login_flow(verifier)
+    state = reserve(None, "login", {"verifier": verifier})
+    auth_url, _ = flow.authorization_url(
+        access_type="online",
+        prompt="select_account",
+        state=state,
+    )
+    return {"url": auth_url}
+
+
+@public_router.post("/login/google/callback")
+def login_google_callback(state: uuid.UUID, code: str = Body(embed=True)):
+    if not settings.auth_secret:
+        raise HTTPException(503, "Authentication secret is not configured")
+    session = consume(None, "login", state)
+    flow = _login_flow(session["verifier"])
     try:
-        from app.services.supabase_service import SupabaseService
-        SupabaseService.sync_google_token(str(user_id), token_data)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to sync tokens via Supabase SDK: {str(e)}")
+        flow.fetch_token(code=code)
+        raw_id_token = flow.credentials.id_token
+        if not raw_id_token:
+            raise ValueError("Missing Google ID token")
+        claims = google_id_token.verify_oauth2_token(
+            raw_id_token,
+            google_requests.Request(),
+            settings.google_client_id,
+        )
+        if not claims.get("email_verified") or not claims.get("sub") or not claims.get("email"):
+            raise ValueError("Unverified Google account")
+    except Exception as exc:
+        logger.warning("Google login callback failed: %s", exc)
+        raise HTTPException(401, "Google sign-in failed")
+
+    rows = DB.query(
+        """
+        INSERT INTO users (google_sub, email, display_name, avatar_url)
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (google_sub) DO UPDATE SET
+          email = EXCLUDED.email,
+          avatar_url = COALESCE(EXCLUDED.avatar_url, users.avatar_url),
+          display_name = COALESCE(users.display_name, EXCLUDED.display_name),
+          updated_at = now()
+        RETURNING id, email, display_name, avatar_url, onboarded
+        """,
+        (
+            claims["sub"],
+            claims["email"],
+            claims.get("name") or claims["email"].split("@")[0],
+            claims.get("picture"),
+        ),
+    )
+    user = rows[0]
+    token = create_access_token(uuid.UUID(user["id"]), user["email"])
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": settings.auth_token_ttl_seconds,
+        "user": user,
+    }
+
 
 class ProfileUpdate(BaseModel):
     display_name: str
 
+
 @router.get("/profile")
 def get_profile(user_id: uuid.UUID = Depends(get_current_user_id)):
-    from app.services.supabase_service import SupabaseService
-    profile = SupabaseService.get_by_id("profiles", str(user_id), "user_id")
-    return profile or {"user_id": str(user_id), "display_name": None, "onboarded": False}
+    user = DB.get_by_id("users", str(user_id), "id")
+    if not user:
+        return {"user_id": str(user_id), "display_name": None, "onboarded": False}
+    return {
+        "user_id": user["id"],
+        "email": user.get("email"),
+        "display_name": user.get("display_name"),
+        "avatar_url": user.get("avatar_url"),
+        "onboarded": bool(user.get("onboarded", False)),
+    }
+
 
 @router.post("/profile")
 def update_profile(
     payload: ProfileUpdate,
-    user_id: uuid.UUID = Depends(get_current_user_id)
+    user_id: uuid.UUID = Depends(get_current_user_id),
 ):
-    from app.services.supabase_service import SupabaseService
-    data = {
-        "user_id": str(user_id),
-        "display_name": payload.display_name,
-        "onboarded": True,
-        "updated_at": datetime.now(timezone.utc).isoformat()
-    }
-    SupabaseService.upsert("profiles", data)
+    DB.update(
+        "users",
+        str(user_id),
+        {
+            "display_name": payload.display_name,
+            "onboarded": True,
+            "updated_at": datetime.now(timezone.utc),
+        },
+        id_col="id",
+    )
     return {"ok": True, "display_name": payload.display_name}
