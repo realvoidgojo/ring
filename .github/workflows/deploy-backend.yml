@@ -80,6 +80,7 @@ jobs:
       - name: Deploy backend to Cloud Run
         run: |
           gcloud run deploy "${{ vars.CLOUD_RUN_SERVICE || 'ring-api' }}" \
+            --quiet \
             --project "${{ vars.GCP_PROJECT_ID }}" \
             --source backend \
             --region "${{ vars.GCP_REGION || 'us-central1' }}" \
