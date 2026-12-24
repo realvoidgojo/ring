@@ -3,5 +3,7 @@
 !requirements.txt
 !app/
 !app/**
+!migrations/
+!migrations/*.sql
 **/__pycache__
 **/*.pyc

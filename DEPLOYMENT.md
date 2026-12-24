@@ -1,133 +1,131 @@
-# Ring Deployment Guide ($0 / No-Pause Showcase & Live Stack)
+# Deploy Ring from Windows
 
-This guide covers deploying Ring on a **$0/month personal/portfolio architecture** that stays online without database pausing after months of inactivity:
+Use Windows PowerShell. Start with the frontend so you know the production domain before configuring Google. The current checkout uses Prisma Postgres, pgvector and direct Google OAuth. No Supabase project is needed.
 
-- **Database**: [Prisma Postgres](https://www.prisma.io/postgres/free-postgresql-hosting) (Free tier: 2 GB storage, 200k SQL operations/month, `pgvector` included, zero database cold starts, **no inactivity pausing** for databases created in a signed-in workspace).
-- **Frontend**: [Vercel Hobby](https://vercel.com/pricing) ($0 for personal, non-commercial use; static `/demo` runs entirely in the browser even if backend APIs are asleep).
-- **Backend**: [Google Cloud Run](https://cloud.google.com/run/pricing) (Request-based billing, `--min-instances 0`, `--max-instances 1`, stays within Google Cloud monthly free allowances for low traffic).
-- **Authentication**: Direct **Google OAuth 2.0 + PKCE** with HS256 JWT sessions (`PyJWT`). No Supabase dependency.
+## 1. Publish the portfolio first
 
-> [!NOTE]
-> Prisma Postgres eliminates **database** cold starts and pausing. Cloud Run configured with `--min-instances 0` can still have a brief cold start on the first API call after idle. The `/demo` showcase route on Vercel is statically prerendered and loads instantaneously without calling the backend.
+1. Sign in to [Vercel](https://vercel.com/new) and import the GitHub repository on branch `main`.
+2. Choose Next.js, set **Root Directory** to `frontend`, leave environment variables empty and deploy. Use the default build settings.
+3. Copy the stable production origin from **Domains**, such as `https://ring-example.vercel.app`. Avoid a per-commit preview URL. Open `/demo` in a private window and confirm you can create and cancel a sample draft.
 
----
+**Stop here for a showcase only.** The scripted demo requires no live accounts, database or paid APIs. For live functionality, continue below. [Vercel Hobby](https://vercel.com/pricing) is for personal, noncommercial use.
 
-## 1. Create Prisma Postgres Database (with pgvector)
+## 2. Create the live database
 
-1. Sign in to [Prisma Data Platform](https://console.prisma.io/) (create the database inside your signed-in workspace so it has no 72-hour expiration or inactivity pause).
-2. Create a new **Prisma Postgres** project on the **Free** plan in a region close to your Cloud Run region (for example, `us-east-1` / `us-central1`).
-3. Copy the **direct PostgreSQL connection string** (`postgres://...` or `postgresql://...`, not a Prisma Accelerate `prisma+postgres://` proxy URL).
-4. Apply the schema and `pgvector` extension from `backend/`:
+Create a free database in a signed-in [Prisma workspace](https://console.prisma.io/). Choose a region near your API. Copy the **direct TCP** PostgreSQL URL including SSL parameters. It must start with postgres:// or postgresql://. Avoid an unclaimed temporary database or an Accelerate URL.
 
-```sh
-cd backend
-python -m venv .venv
-# Windows PowerShell: .\.venv\Scripts\Activate.ps1
-# macOS/Linux:        source .venv/bin/activate
-python -m pip install -r requirements.txt
-set DATABASE_URL=postgres://...   # use export DATABASE_URL=... on macOS/Linux
-python -m app.db.migrate
+From your computer, use the uv installation already on this machine. This applies the SQL in [001_initial.sql](backend/migrations/001_initial.sql) to the database you enter. Use an empty project for the first deployment. Back up existing data before applying schema changes. The migration runner executes all SQL files on every invocation.
+
+```powershell
+Set-Location C:\Users\Dirha\Desktop\ring\backend
+$secureUrl = Read-Host "Prisma direct URL" -AsSecureString
+$env:DATABASE_URL = [System.Net.NetworkCredential]::new("", $secureUrl).Password
+try {
+    uv run --no-project --python 3.12 --with-requirements requirements.txt python -m app.db.migrate
+    if ($LASTEXITCODE -ne 0) { throw "Migration failed" }
+} finally {
+    Remove-Item Env:DATABASE_URL
+    Remove-Variable secureUrl
+}
 ```
 
-This runs [backend/migrations/001_initial.sql](backend/migrations/001_initial.sql), enabling `vector` and creating `users`, `conversations`, `tasks`, `reminders`, `briefings`, `google_tokens`, `notion_tokens`, `pending_requests`, `memory_profiles`, `memory_vectors`, and `match_vectors(...)`.
+Continue after seeing `Applied 001_initial.sql`. Keep the URL in a password manager for step 5.
 
----
+## 3. Prepare Google Cloud
 
-## 2. Configure Google OAuth (Account Sign-In + Workspace Apps)
+Create or choose a [Google Cloud project](https://console.cloud.google.com/), link a billing account and set a budget alert. Alerts are not a spending cap. Install the [Google Cloud CLI for Windows](https://docs.cloud.google.com/sdk/docs/install-sdk), then reopen PowerShell. Use the same terminal for steps 3–7. Replace the two example values below.
 
-Ring uses **one** Google OAuth Web Client with **two** separate flows:
+```powershell
+Set-Location C:\Users\Dirha\Desktop\ring
+$Project = "YOUR-GCP-PROJECT-ID"
+$Site = "https://YOUR-SITE.vercel.app"
+$Region = "us-central1"
+gcloud auth login
+gcloud config set project $Project
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com iam.googleapis.com calendar-json.googleapis.com drive.googleapis.com gmail.googleapis.com
+gcloud iam service-accounts create ring-runtime --display-name="Ring API"
+$Runtime = "ring-runtime@$Project.iam.gserviceaccount.com"
+```
 
-1. **Account Creation / Sign-In** (`/auth/callback`) — requests identity-only scopes (`openid`, `email`, `profile`).
-2. **Google Workspace Connection** (`/connect/google`) — requests Calendar, Drive, and Gmail scopes only when the user clicks **Connect Google** in **My Apps**.
+Use the project ID, not the display name. Keep the site origin free of trailing slashes. Create the runtime account only once. For a restricted project, ask its admin to grant the [source deployment permissions](https://docs.cloud.google.com/run/docs/deploying-source-code) including Cloud Run Builder on the actual build service account. The runtime account is separate.
 
-### Google Cloud Console setup
+## 4. Configure Google account creation and Workspace
 
-1. Open [Google Cloud Console → APIs & Services](https://console.cloud.google.com/apis/dashboard).
-2. Enable **Google Calendar API**, **Google Drive API**, and **Gmail API** (only needed if you connect Workspace apps).
-3. Configure the **OAuth consent screen** (External → Testing during personal/portfolio use, and add your Google account(s) under **Test users**).
-4. Under **Credentials → Create Credentials → OAuth client ID → Web application**:
-   - **Authorized JavaScript origins**:
-     - `http://localhost:3000`
-     - `https://YOUR-SITE.vercel.app`
-   - **Authorized redirect URIs**:
-     - `http://localhost:3000/auth/callback`
-     - `http://localhost:3000/connect/google`
-     - `https://YOUR-SITE.vercel.app/auth/callback`
-     - `https://YOUR-SITE.vercel.app/connect/google`
-5. Save your `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+In the same project, open [Google Auth Platform](https://console.cloud.google.com/auth/overview). Configure Branding with your support email. Set Audience to External and Testing and add yourself as a test user. Under Data Access configure identity, Calendar, Drive and Gmail permissions for the features you use. Create a **Web application** OAuth client under Clients.
 
-> [!IMPORTANT]
-> External Google OAuth apps in **Testing** mode issue Workspace refresh tokens that expire after **7 days** ([Google OAuth docs](https://developers.google.com/identity/protocols/oauth2)). Account sign-in works anytime, and Workspace can be reconnected in **My Apps**.
+Print the three exact values below. Add the first to **Authorized JavaScript origins** and the last two to **Authorized redirect URIs**.
 
----
+```powershell
+$Site
+"$Site/auth/callback"
+"$Site/connect/google"
+```
 
-## 3. Generate Secrets & Gather Provider Keys
+For local development only, repeat with http://localhost:3000. Both callbacks belong to the frontend. Sign-in requests identity only. Connecting Workspace in My Apps requests separate permissions. Keep the client ID and secret for step 5. External testing grants for Workspace normally [expire after seven days](https://developers.google.com/identity/protocols/oauth2). Reconnect when needed.
 
-Generate a strong `AUTH_SECRET` (at least 32 random bytes):
+## 5. Store the six backend secrets
 
-```sh
+Generate a random session signing key locally. Keep the output private and reuse it across revisions.
+
+```powershell
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Gather free-tier API keys:
-- `GROQ_API_KEY`: from [Groq Console](https://console.groq.com/) (free quota)
-- `GEMINI_API_KEY`: from [Google AI Studio](https://aistudio.google.com/) (free embedding quota)
-- Optional: `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET`, `BREVO_API_KEY`, `BREVO_SENDER`
+In [Secret Manager](https://console.cloud.google.com/security/secret-manager), create each secret in the same project. Paste only its value, without quotes or a variable name. The deployment below expects all six.
 
----
+| Secret name | Value |
+| --- | --- |
+| ring-database-url | Direct PostgreSQL URL from step 2 |
+| ring-auth-secret | Random signing key generated above |
+| ring-google-client-id | Google web client ID |
+| ring-google-client-secret | Google web client secret |
+| ring-groq | API key from [Groq](https://console.groq.com/keys) |
+| ring-gemini | API key from [Google AI Studio](https://aistudio.google.com/apikey) |
 
-## 4. Deploy Backend to Google Cloud Run
+Grant [secret access](https://docs.cloud.google.com/run/docs/configuring/services/secrets) only on these secrets.
 
-### First-time Google Cloud setup
-
-1. Enable **Cloud Run**, **Cloud Build**, **Artifact Registry**, and **Secret Manager** APIs in your GCP project.
-2. Set a GCP Billing Budget alert (e.g. \$1) for safety.
-3. Store secrets in Secret Manager:
-
-```sh
-printf '%s' "$DATABASE_URL"         | gcloud secrets create ring-database-url --data-file=-
-printf '%s' "$AUTH_SECRET"          | gcloud secrets create ring-auth-secret --data-file=-
-printf '%s' "$GROQ_API_KEY"         | gcloud secrets create ring-groq --data-file=-
-printf '%s' "$GEMINI_API_KEY"       | gcloud secrets create ring-gemini --data-file=-
-printf '%s' "$GOOGLE_CLIENT_ID"     | gcloud secrets create ring-google-client-id --data-file=-
-printf '%s' "$GOOGLE_CLIENT_SECRET" | gcloud secrets create ring-google-client-secret --data-file=-
+```powershell
+$Secrets = @("ring-database-url","ring-auth-secret","ring-google-client-id","ring-google-client-secret","ring-groq","ring-gemini")
+foreach ($Name in $Secrets) {
+    gcloud secrets add-iam-policy-binding $Name --member="serviceAccount:$Runtime" --role="roles/secretmanager.secretAccessor"
+    if ($LASTEXITCODE -ne 0) { throw "Secret permission failed for $Name" }
+}
 ```
 
-4. Grant the Cloud Run runtime service account `roles/secretmanager.secretAccessor` on those secrets.
-5. Deploy from the repository root:
+## 6. Deploy the API from the local repository root
 
-```sh
-gcloud run deploy ring-api \
-  --source backend \
-  --region us-central1 \
-  --allow-unauthenticated \
-  --min-instances 0 \
-  --max-instances 1 \
-  --cpu 1 \
-  --memory 512Mi \
-  --concurrency 10 \
-  --timeout 120 \
-  --cpu-throttling \
-  --set-env-vars "FRONTEND_ORIGIN=https://YOUR-SITE.vercel.app,GOOGLE_LOGIN_REDIRECT_URI=https://YOUR-SITE.vercel.app/auth/callback,GOOGLE_REDIRECT_URI=https://YOUR-SITE.vercel.app/connect/google,NOTION_REDIRECT_URI=https://YOUR-SITE.vercel.app/connect/notion" \
-  --set-secrets "DATABASE_URL=ring-database-url:latest,AUTH_SECRET=ring-auth-secret:latest,GROQ_API_KEY=ring-groq:latest,GEMINI_API_KEY=ring-gemini:latest,GOOGLE_CLIENT_ID=ring-google-client-id:latest,GOOGLE_CLIENT_SECRET=ring-google-client-secret:latest"
+The source upload uses backend/.gcloudignore and backend/.dockerignore. Keep credentials out of the source tree. Confirm both app and migrations are included. This initial deployment sets the service environment and secret bindings. Preserve any extra settings when redeploying an existing service.
+
+```powershell
+Set-Location C:\Users\Dirha\Desktop\ring
+$Config = "FRONTEND_ORIGIN=$Site,GOOGLE_LOGIN_REDIRECT_URI=$Site/auth/callback,GOOGLE_REDIRECT_URI=$Site/connect/google,NOTION_REDIRECT_URI=$Site/connect/notion"
+$Bindings = "DATABASE_URL=ring-database-url:latest,AUTH_SECRET=ring-auth-secret:latest,GROQ_API_KEY=ring-groq:latest,GEMINI_API_KEY=ring-gemini:latest,GOOGLE_CLIENT_ID=ring-google-client-id:latest,GOOGLE_CLIENT_SECRET=ring-google-client-secret:latest"
+gcloud run deploy ring-api --source backend --project $Project --region $Region --service-account $Runtime --allow-unauthenticated --min-instances 0 --max-instances 1 --cpu 1 --memory 512Mi --concurrency 10 --timeout 120 --cpu-throttling --set-env-vars $Config --set-secrets $Bindings
+if ($LASTEXITCODE -ne 0) { throw "Deployment failed" }
+$Api = gcloud run services describe ring-api --project $Project --region $Region --format="value(status.url)"
+$Api
+Invoke-RestMethod "$Api/health"
 ```
 
-6. Verify the deployed service URL: `curl https://YOUR-CLOUD-RUN-URL/health` should return `{"status":"awake",...}`.
+Allow creation of the source deployment repository if prompted. Expect status awake. This checks process liveness only. Public HTTP access lets browsers reach login. Protected routes still require a session.
 
----
+## 7. Connect Vercel and verify the live app
 
-## 5. Deploy Frontend to Vercel
+In Vercel → Project → Settings → [Environment Variables](https://vercel.com/docs/environment-variables), add **NEXT_PUBLIC_API_BASE_URL** for Production. Paste the printed Cloud Run URL without /api or a trailing slash. Redeploy the latest production deployment. Never put private credentials in NEXT_PUBLIC variables.
 
-1. Import the repository in [Vercel](https://vercel.com/new).
-2. Set **Root Directory** to `frontend`.
-3. Set Environment Variables (only needed for the live app; `/demo` works with all variables blank):
-   - `NEXT_PUBLIC_API_BASE_URL` = `https://YOUR-CLOUD-RUN-URL` (no trailing slash or `/api`)
-   - Optional: `NEXT_PUBLIC_VAPI_PUBLIC_KEY`, `NEXT_PUBLIC_VAPI_ASSISTANT_ID`, `NEXT_PUBLIC_NOTION_PARENT_PAGE_ID`
-4. Deploy. Update `FRONTEND_ORIGIN` (and Google OAuth redirect URIs) if your Vercel domain changed.
+1. Open the production domain in a private window. Try /demo, then /login. Sign in with your Google test account.
+2. Create a task, reload the page and verify it persists. Save a conversation and check memory search.
+3. In My Apps connect Google. Search for a test file, preview a draft and cancel before testing real writes. Check that disconnecting prevents access.
+4. If Google reports redirect_uri_mismatch, compare the exact production domain and callback paths in steps 4 and 6. For browser CORS errors compare FRONTEND_ORIGIN with the address bar. A failed database query can coexist with a healthy /health endpoint.
 
----
+Optional after the first successful deployment: Vapi uses NEXT_PUBLIC_VAPI_PUBLIC_KEY and NEXT_PUBLIC_VAPI_ASSISTANT_ID on Vercel. Notion needs backend NOTION_CLIENT_ID and NOTION_CLIENT_SECRET plus the frontend /connect/notion callback. Brevo needs BREVO_API_KEY and BREVO_SENDER. Leave unused integrations unset.
 
-## 6. Configure GitHub Actions CI/CD
+[Prisma](https://www.prisma.io/postgres/free-postgresql-hosting) advertises no database wake-up delay for idle databases. [Cloud Run](https://cloud.google.com/run/pricing) with zero minimum instances can start cold and usage beyond free allowances can cost money. The static /demo avoids both dependencies.
+
+## 8. Optional automation after manual verification
+
+Vercel Git integration already redeploys pushes. Avoid enabling a second frontend deployment path. Before enabling backend automation, push the local Docker ignore fix and ensure the workflow uses the same runtime service account and secrets. Skip this entire section for manual deployments.
+
 
 Two workflows are included in `.github/workflows/`:
 
