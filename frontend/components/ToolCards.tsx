@@ -1,4 +1,98 @@
+import { useState, type ReactNode } from "react";
 import { Brain, Calendar as CalendarIcon, ExternalLink, FileText, Mail } from "lucide-react";
+
+function sanitizeEmailBody(raw: string): string {
+  return (raw || "")
+    .replace(/<!--\[if[^\]]*\]>(?:<!-->)?/gi, "")
+    .replace(/<!\[if[^\]]*\]>|<!\[endif\](?:-->)?/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<\/?(?:v|w|o):[^>]+>/gi, "")
+    .replace(/<(https?:\/\/[^>\s]+)>/gi, "$1")
+    .replace(/[\u034f\u200b-\u200f\ufeff]+/g, "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[ \t]{2,}/g, " ").trim())
+    .filter((line, idx, arr) => line !== "" || (idx > 0 && arr[idx - 1] !== ""))
+    .join("\n")
+    .trim();
+}
+
+function renderTextWithShortLinks(text: string): ReactNode[] {
+  const parts = text.split(/(https?:\/\/[^\s<>()]+)/g);
+  return parts.map((part, idx) => {
+    if (!/^https?:\/\//i.test(part)) return part;
+    let label = part;
+    try {
+      const u = new URL(part);
+      label = u.hostname.replace(/^www\./, "");
+    } catch {
+      label = part.slice(0, 40);
+    }
+    return (
+      <a
+        key={idx}
+        href={part}
+        target="_blank"
+        rel="noreferrer"
+        className="inline-flex items-center gap-0.5 text-ringaccent underline underline-offset-2 hover:opacity-80 break-all"
+      >
+        {label}
+        <ExternalLink className="h-3 w-3 shrink-0" />
+      </a>
+    );
+  });
+}
+
+function EmailReaderCard({
+  subject,
+  from,
+  to,
+  rawText,
+}: {
+  subject: string;
+  from: string;
+  to: string;
+  rawText: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const cleaned = sanitizeEmailBody(rawText);
+  const lines = cleaned.split("\n");
+  const isLong = lines.length > 10 || cleaned.length > 650;
+  const displayText =
+    !expanded && isLong
+      ? `${lines.slice(0, 10).join("\n").slice(0, 650).trim()}…`
+      : cleaned;
+
+  return (
+    <div className="w-full rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 md:p-5 space-y-3">
+      <div className="space-y-1.5">
+        <div className="flex items-start gap-2.5">
+          <Mail className="mt-0.5 h-4 w-4 text-ringaccent shrink-0" />
+          <h3 className="text-sm font-semibold text-white leading-snug">{subject}</h3>
+        </div>
+        {(from || to) && (
+          <div className="space-y-0.5 pl-6 text-xs text-zinc-400">
+            {from && <p className="truncate">From: {from}</p>}
+            {to && <p className="truncate">To: {to}</p>}
+          </div>
+        )}
+      </div>
+
+      <div className="border-t border-zinc-800 pt-3 text-sm leading-relaxed text-zinc-200 whitespace-pre-wrap break-words">
+        {cleaned ? renderTextWithShortLinks(displayText) : "(Empty message)"}
+      </div>
+
+      {isLong && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="text-xs font-medium text-zinc-400 hover:text-white transition-colors duration-150"
+        >
+          {expanded ? "Show less" : "Show full email"}
+        </button>
+      )}
+    </div>
+  );
+}
 
 function decodeSnippet(text: string) {
   const named: Record<string, string> = {amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " "};
@@ -93,17 +187,12 @@ export function ToolResultCard({
       const from = headerVal(data?.headers, "From");
       const to = headerVal(data?.headers, "To");
       return (
-        <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 space-y-2.5">
-          <div className="flex items-center gap-2">
-            <Mail className="h-4 w-4 text-ringaccent shrink-0" />
-            <h3 className="font-semibold text-sm text-white">{subject}</h3>
-          </div>
-          {from && <p className="text-xs text-zinc-400">From: {from}</p>}
-          {to && <p className="text-xs text-zinc-400">To: {to}</p>}
-          <div className="border-t border-zinc-800 pt-2.5 text-sm text-zinc-200 whitespace-pre-wrap break-words">
-            {data?.text || "(Empty message)"}
-          </div>
-        </div>
+        <EmailReaderCard
+          subject={subject}
+          from={from}
+          to={to}
+          rawText={data?.text || ""}
+        />
       );
     }
 

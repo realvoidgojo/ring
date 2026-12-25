@@ -375,6 +375,37 @@ async def transcribe(
         raise HTTPException(503, "Transcription unavailable. Try again later.")
 
 
+def _clean_email_text(raw: str) -> str:
+    """Strip HTML/MSO comments, VML tags, invisible spacers, and excess blank lines from email text."""
+    text = raw or ""
+    text = re.sub(r"<!--\[if[^\]]*\]>(?:<!-->)?", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"<!\[if[^\]]*\]>|<!\[endif\](?:-->)?", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"<!--[\s\S]*?-->", "", text)
+    text = re.sub(r"</?(?:v|w|o):[^>]+>", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"<style[\s\S]*?</style>|<script[\s\S]*?</script>", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"<(https?://[^>\s]+)>", r"\1", text)
+    text = re.sub(r"[\u034f\u200b-\u200f\u202a-\u202e\ufeff\u200c\u200d]+", "", text)
+    lines = [re.sub(r"[ \t]{2,}", " ", ln).strip() for ln in text.splitlines()]
+    cleaned_lines: list[str] = []
+    blank_run = 0
+    for ln in lines:
+        if not ln:
+            blank_run += 1
+            if blank_run <= 1 and cleaned_lines:
+                cleaned_lines.append("")
+        else:
+            blank_run = 0
+            cleaned_lines.append(ln)
+    return "\n".join(cleaned_lines).strip()
+
+
+def _html_to_text(raw_html: str) -> str:
+    text = re.sub(r"<(style|script|head)[\s\S]*?</\1>", "", raw_html, flags=re.IGNORECASE)
+    text = re.sub(r"<br\s*/?>|</(?:p|div|tr|li|h[1-6])>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return _clean_email_text(text)
+
+
 def execute(service, action, args):
     if action not in FIELDS:
         raise HTTPException(422, "Unsupported action")
@@ -482,13 +513,27 @@ def execute(service, action, args):
                 )
             return "".join(plain(child) for child in part.get("parts", []))
 
+        def html_fallback(part):
+            if part.get("mimeType") == "text/html" and not part.get("filename"):
+                return base64.urlsafe_b64decode(part["body"].get("data", "")).decode(
+                    errors="replace"
+                )
+            return "".join(html_fallback(child) for child in part.get("parts", []))
+
+        raw_text = plain(payload)
+        raw_html = "" if raw_text else html_fallback(payload)
+        cleaned = _clean_email_text(raw_text) if isinstance(raw_text, str) and raw_text else (
+            _html_to_text(raw_html) if isinstance(raw_html, str) and raw_html else ""
+        )
+        snippet = item.get("snippet")
+        fallback_text = _clean_email_text(snippet) if isinstance(snippet, str) else snippet
         return {
             "headers": [
                 h
                 for h in payload.get("headers", [])
                 if h["name"] in ("From", "To", "Subject")
             ],
-            "text": plain(payload)[:10000] or item.get("snippet"),
+            "text": (cleaned or fallback_text)[:10000],
         }
     if action == "mail_trash":
         return messages.trash(userId="me", id=key).execute()

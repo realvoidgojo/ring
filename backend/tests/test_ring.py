@@ -455,3 +455,18 @@ def test_read_actions_skip_confirm_and_use_tool_context(signed_in, monkeypatch):
         assert data["result"] == [{"id": "msg_1"}]
         reserve_mock.assert_not_called()
         execute_mock.assert_called_once()
+
+
+def test_clean_email_text_strips_mso_and_spacers():
+    raw = (
+        "Hello\u034f\n\n\n<!--[if !mso]><!-->\n"
+        "<v:roundrect>button</v:roundrect>\n"
+        "<https://accounts.google.com/long?a=1>\n"
+        "<![endif]-->\n\n\nWorld"
+    )
+    cleaned = assistant._clean_email_text(raw)
+    assert "<!--[if" not in cleaned
+    assert "<![endif]" not in cleaned
+    assert "<v:roundrect>" not in cleaned
+    assert "\u034f" not in cleaned
+    assert "Hello\n\nbutton\nhttps://accounts.google.com/long?a=1\n\nWorld" == cleaned

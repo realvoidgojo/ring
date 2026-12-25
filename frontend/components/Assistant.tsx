@@ -930,7 +930,7 @@ export function Assistant({
   return (
     <div className="flex flex-1 min-h-0 flex-col bg-[#141416] text-zinc-100">
       {/* Subtle top strip for title, Voice Call switcher, and Memory extraction */}
-      {!demo && (lines.length > 0 || mode === "vapi" || extractedCount > 0) && (
+      {!demo && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/70 px-4 md:px-6 py-2.5 shrink-0">
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate text-sm font-medium text-zinc-200">
@@ -1286,8 +1286,8 @@ export function Assistant({
                             activeVoice.current = true;
                             listenHandsFree();
                           }}
-                          aria-label="Voice mode"
-                          title="Hands-free voice"
+                          aria-label="Hands-free voice (Free)"
+                          title="Hands-free voice (Free — uses browser + Groq)"
                           className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors duration-150 disabled:opacity-50"
                         >
                           <AudioLines className="h-4 w-4" />
