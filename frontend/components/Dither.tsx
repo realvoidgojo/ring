@@ -249,7 +249,7 @@ function DitheredWaves(props: any) {
 
     window.addEventListener('pointermove', handleWindowPointerMove);
     return () => window.removeEventListener('pointermove', handleWindowPointerMove);
-  }, [gl, props.enableMouseInteraction]);
+  }, [gl, invalidate, props.enableMouseInteraction]);
 
   return (
     <>

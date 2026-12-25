@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Brain,
   Calendar as CalendarIcon,
@@ -364,6 +364,8 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
   const [demoDraft, setDemoDraft] = useState("");
 
   const active = useRef(false);
+  const voiceSession = useRef(0);
+  const muted = useRef(false);
   const mic = useRef<any>(undefined);
   const mediaRecorder = useRef<MediaRecorder | null>(null);
   const mediaStream = useRef<MediaStream | null>(null);
@@ -379,7 +381,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
   const add = (who: string, text?: string, result?: ToolResultPayload) =>
     setLines((prev) => [...prev, { who, text, result }]);
 
-  function stopAudioStreams() {
+  const stopAudioStreams = useCallback(() => {
     if (meterTimer.current) window.clearInterval(meterTimer.current);
     if (secondsTimer.current) window.clearInterval(secondsTimer.current);
     meterTimer.current = undefined;
@@ -392,10 +394,11 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
     mediaStream.current = null;
     mediaRecorder.current = null;
     audioChunks.current = [];
-  }
+  }, []);
 
-  function stop() {
+  const stop = useCallback(() => {
     active.current = false;
+    voiceSession.current++;
     mic.current?.abort();
     if (mediaRecorder.current && mediaRecorder.current.state !== "inactive") {
       mediaRecorder.current.onstop = null;
@@ -405,7 +408,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
     window.speechSynthesis?.cancel();
     setLiveDictation("");
     setPhase("");
-  }
+  }, [stopAudioStreams]);
 
   useEffect(() => {
     const hasRecognition = Boolean(
@@ -423,23 +426,16 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
       preferWhisper.current = true;
     }
 
-    return () => {
-      active.current = false;
-      mic.current?.abort();
-      if (mediaRecorder.current && mediaRecorder.current.state !== "inactive") {
-        mediaRecorder.current.onstop = null;
-        mediaRecorder.current.stop();
-      }
-      stopAudioStreams();
-      window.speechSynthesis?.cancel();
-    };
-  }, []);
+    return stop;
+  }, [stop]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [lines, proposal]);
 
   async function startWhisperRecording() {
+    const session = voiceSession.current;
+    setPhase("Opening microphone…");
     if (!navigator.mediaDevices || typeof MediaRecorder === "undefined") {
       setNotice("Microphone recording is not supported in this browser.");
       stop();
@@ -447,6 +443,10 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!active.current || session !== voiceSession.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       mediaStream.current = stream;
       peakAudio.current = 0;
 
@@ -476,8 +476,13 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
       setRecordSeconds(0);
       secondsTimer.current = window.setInterval(() => {
         setRecordSeconds((s) => s + 1);
+        if (performance.now() - startedAt >= 60000) {
+          stop();
+          setNotice("Recording stopped after 60 seconds. Nothing was sent.");
+        }
       }, 1000);
 
+      const startedAt = performance.now();
       const recorder = new MediaRecorder(stream);
       mediaRecorder.current = recorder;
       audioChunks.current = [];
@@ -487,6 +492,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
       };
 
       recorder.onstop = async () => {
+        if (session !== voiceSession.current) return;
         const chunks = audioChunks.current;
         const heardAudio = peakAudio.current >= 0.012;
         stopAudioStreams();
@@ -507,6 +513,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
         try {
           const lang = (navigator.language || "en").split("-")[0] || "en";
           const res = await transcribeAudio(blob, lang);
+          if (session !== voiceSession.current) return;
           const text = (res.text || "").trim();
           if (!text) {
             setNotice("Didn't catch any speech. Try speaking closer to the mic or type below.");
@@ -518,6 +525,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
           await send(text);
           setLiveDictation("");
         } catch {
+          if (session !== voiceSession.current) return;
           setNotice("Voice transcription failed. Check microphone permissions or type below.");
           setPhase("");
           active.current = false;
@@ -529,6 +537,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
       setPhase("Recording…");
       recorder.start();
     } catch {
+      if (session !== voiceSession.current) return;
       stopAudioStreams();
       active.current = false;
       setPhase("");
@@ -629,8 +638,9 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
 
   function speak(reply: string, pause: boolean) {
     if (!active.current) return;
-    if (!ttsEnabled || !window.speechSynthesis) {
-      if (pause || preferWhisper.current) {
+    const session = voiceSession.current;
+    if (muted.current || !window.speechSynthesis) {
+      if (pause) {
         active.current = false;
         setPhase("");
       } else {
@@ -642,8 +652,8 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
     const speech = new SpeechSynthesisUtterance(reply);
     speech.lang = navigator.language;
     speech.onend = () => {
-      if (!active.current) return;
-      if (pause || preferWhisper.current) {
+      if (!active.current || session !== voiceSession.current) return;
+      if (pause) {
         active.current = false;
         setPhase("");
       } else {
@@ -651,7 +661,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
       }
     };
     speech.onerror = () => {
-      if (active.current) stop();
+      if (active.current && session === voiceSession.current) stop();
     };
     window.speechSynthesis.speak(speech);
   }
@@ -893,7 +903,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-ringaccent">
                   {isRecordingWhisper
-                    ? `Recording (${recordSeconds}s) — speak clearly, then click Stop & send`
+                    ? `Recording · ${60 - recordSeconds}s left to send`
                     : "Hearing:"}
                 </span>
                 {isRecordingWhisper && <span className="text-zinc-400">Whisper</span>}
@@ -976,6 +986,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
               />
               <button
                 type="submit"
+                aria-label="Send"
                 disabled={busy || !!phase || !draft.trim()}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-ringaccent px-4 py-3 text-sm font-semibold text-black hover:opacity-90 disabled:opacity-50"
               >
@@ -997,6 +1008,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
                     } else if (phase) {
                       stop();
                     } else {
+                      voiceSession.current++;
                       active.current = true;
                       listen();
                     }
@@ -1011,11 +1023,17 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
                   {isRecordingWhisper ? "Stop & send" : phase ? "Stop" : "Start voice"}
                 </button>
               )}
+              {isRecordingWhisper && (
+                <button type="button" onClick={stop} className="px-2 py-2 text-zinc-300 underline underline-offset-4">
+                  Discard
+                </button>
+              )}
 
               <button
                 type="button"
                 onClick={() => {
-                  if (ttsEnabled) window.speechSynthesis?.cancel();
+                  muted.current = ttsEnabled;
+                  if (ttsEnabled && phase === "Speaking…") stop();
                   setTtsEnabled((v) => !v);
                 }}
                 title={ttsEnabled ? "Mute spoken replies" : "Enable spoken replies"}
@@ -1026,7 +1044,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
               </button>
 
               {(phase || busy) && (
-                <span role="status" className="text-ringaccent font-medium">
+                <span role="status" className={isRecordingWhisper ? "sr-only" : "text-ringaccent font-medium"}>
                   {phase || "Thinking…"}
                 </span>
               )}

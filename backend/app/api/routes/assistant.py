@@ -72,11 +72,21 @@ def validate_plan(plan, history):
         raise ValueError
     for key in FIELDS[action]:
         if not args.get(key, "").strip():
-            return f"What should I use for {key}?"
+            return {
+                "to": "What is the recipient’s email address?",
+                "subject": "What subject should I use?",
+                "body": "What would you like it to say?",
+                "start": "When should the event start?",
+                "end": "When should the event end?",
+            }.get(key, f"What should I use for {key}?")
     if set(args) != set(FIELDS[action]) or any(len(v) > 8000 for v in args.values()):
         raise ValueError
+    user_lines = [line for line in history if not line.startswith("Ring: ")]
     for key in ("id", "to"):
-        if key in args and not any(args[key] in text for text in history):
+        if key in args and not any(
+            re.search(r"(?<![\w@.+-])" + re.escape(args[key]) + r"(?![\w@+-]|\.\w)", text)
+            for text in user_lines
+        ):
             return f"Please enter the exact {key} for this request."
     if "id" in args and not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", args["id"]):
         raise ValueError
@@ -102,7 +112,10 @@ async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
         "You are Ring, a friendly voice assistant. Speak naturally in the user's language. "
         "Respond as JSON {reply:string, action:string, args:object}. Keep replies brief. "
         "Chat normally with action empty. If details are missing, ask one short question "
-        "with action empty. Never invent IDs, recipients, dates, content or results. "
+        "with action empty. Ask for only ONE missing field per turn. "
+        "For example, 'Draft an email' should prompt only 'What is the recipient’s email address?' "
+        "Collect recipient first, then subject, then body. Keep all details already given. "
+        "Never invent IDs, recipients, dates, content or results. "
         "Only propose an operation requested by the user. Never claim success. "
         "Use RFC3339 times with UTC offsets. Drive creates plain text files. For notion_create, id is the parent page ID. "
         "For questions about prior conversations use memory_search. To locate an ID, propose a search or list. Allowed actions and string arguments: "
@@ -172,6 +185,8 @@ async def transcribe(
 
 
 def execute(service, action, args):
+    if action not in FIELDS:
+        raise HTTPException(422, "Unsupported action")
     key = args.get("id")
     if action == "memory_search":
         return search_user_context(service.user_id, embed_text(args["query"]), limit=5)

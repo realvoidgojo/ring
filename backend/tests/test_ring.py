@@ -189,6 +189,25 @@ def test_ask_for_missing_recipient():
     assert assistant.validate_plan(plan, []) is not None
 
 
+def test_draft_questions_and_exact_recipient():
+    plan = assistant.Plan(reply="", action="draft_create")
+    assert "email address" in assistant.validate_plan(plan, [])
+    plan.args["to"] = "qa@example.invalid"
+    assert "subject" in assistant.validate_plan(plan, [])
+    plan.args["subject"] = "Check"
+    assert "say" in assistant.validate_plan(plan, [])
+    plan.args["body"] = "Details"
+    assert assistant.validate_plan(plan, ["Ring: qa@example.invalid", "You: otherqa@example.invalid"])
+    assert assistant.validate_plan(plan, ["You: qa@example.invalid."]) is None
+
+
+def test_unknown_action_never_reaches_provider():
+    service = MagicMock()
+    with pytest.raises(HTTPException):
+        assistant.execute(service, "calendar_unknown", {"id": "test"})
+    assert not service.mock_calls
+
+
 def test_action_requires_review(signed_in, monkeypatch):
     monkeypatch.setattr(settings, "groq_api_key", "test")
     llm = MagicMock()
