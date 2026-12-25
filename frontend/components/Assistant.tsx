@@ -30,7 +30,7 @@ import {
   type Line,
   type Proposal,
 } from "./ToolCards";
-import { createEndpointDetector } from "@/lib/voice";
+import { createEndpointDetector, formatToolContext } from "@/lib/voice";
 
 const QUICK_PROMPTS = [
   "Check recent emails",
@@ -824,7 +824,7 @@ export function Assistant({
       const data = await streamAssistantTurn(
         {
           message,
-          history: dialogue.current.slice(-10),
+          history: dialogue.current.slice(-20),
           zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
         (delta) => {
@@ -835,13 +835,23 @@ export function Assistant({
         }
       );
 
-      const finalLines = linesRef.current.map((l, idx) =>
+      let finalLines = linesRef.current.map((l, idx) =>
         idx === placeholderIndex ? { who: "Ring", text: data.reply } : l
       );
+      dialogue.current.push("You: " + message, "Ring: " + data.reply);
+      if (data.pending) {
+        setProposal(data as Proposal);
+      } else if (data.result !== undefined && data.result !== null && data.action) {
+        const source = data.action === "memory_search" ? "Memory" : "Google";
+        finalLines = [
+          ...finalLines,
+          { who: source, result: { action: data.action, data: data.result } },
+        ];
+        const ctx = formatToolContext(data.action, data.result);
+        if (ctx) dialogue.current.push(ctx);
+      }
       setLines(finalLines);
       linesRef.current = finalLines;
-      dialogue.current.push("You: " + message, "Ring: " + data.reply);
-      if (data.pending) setProposal(data as Proposal);
       void persistThread(finalLines, dialogue.current, { extract: false });
       speak(data.reply, !!data.pending);
     } catch (err: any) {
@@ -890,6 +900,8 @@ export function Assistant({
       if (data.result !== undefined && data.result !== null) {
         const source = executedAction === "memory_search" ? "Memory" : "Google";
         additions.push({ who: source, result: { action: executedAction, data: data.result } });
+        const ctx = formatToolContext(executedAction, data.result);
+        if (ctx) dialogue.current.push(ctx);
       }
       const nextLines = [...linesRef.current, ...additions];
       setLines(nextLines);

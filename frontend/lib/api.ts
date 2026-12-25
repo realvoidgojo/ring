@@ -319,7 +319,13 @@ export async function streamAssistantTurn(
   payload: { message: string; history: string[]; zone: string },
   onDelta: (delta: string) => void,
   signal?: AbortSignal
-): Promise<{ reply: string; pending?: string; action?: string; args?: Record<string, string> }> {
+): Promise<{
+  reply: string;
+  pending?: string;
+  action?: string;
+  args?: Record<string, string>;
+  result?: any;
+}> {
   const headers = await getAuthHeaders();
   const res = await fetch(`${API}/api/assistant/turn/stream`, {
     method: "POST",

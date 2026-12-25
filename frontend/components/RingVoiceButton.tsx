@@ -5,7 +5,7 @@ import type Vapi from "@vapi-ai/web";
 import { Phone, PhoneOff, Settings2, Sparkles } from "lucide-react";
 import { getRealUserId } from "@/lib/user";
 import { ActionReview, ToolResultCard, type Proposal, type ToolResultPayload } from "./ToolCards";
-import { callOptions, parseToolEvent } from "@/lib/voice";
+import { callOptions, formatToolContext, parseToolEvent } from "@/lib/voice";
 import { createConversation, getVoiceTools, postAuthenticated } from "@/lib/api";
 
 const ENV_ASSISTANT_ID = process.env.NEXT_PUBLIC_VAPI_ASSISTANT_ID || "";
@@ -151,7 +151,16 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
             setStatus("");
             if (!prepared.pending) {
               reviewing.current = false;
-              notify("Ask this follow-up question: " + prepared.reply);
+              if (prepared.result !== undefined && prepared.result !== null && prepared.action) {
+                setResult({ action: prepared.action, data: prepared.result });
+                const ctx = formatToolContext(prepared.action, prepared.result);
+                if (ctx) userTurns.current.push(ctx);
+                notify(
+                  `Ring loaded ${prepared.action}. ${ctx}. Summarize briefly for the caller without reading raw IDs.`
+                );
+              } else {
+                notify("Ask this follow-up question: " + prepared.reply);
+              }
               return;
             }
             setProposal(prepared);

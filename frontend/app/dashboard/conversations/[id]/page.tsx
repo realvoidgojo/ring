@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Assistant } from "@/components/Assistant";
 import type { Line } from "@/components/ToolCards";
+import { formatToolContext } from "@/lib/voice";
 import { getConversation } from "@/lib/api";
 import { MOCK_CONVERSATIONS, MOCK_TASKS } from "@/lib/demoData";
 import { getRealUserId, isDemoUser, MOCK_USER_ID } from "@/lib/user";
@@ -97,8 +98,12 @@ export default function ConversationThreadPage() {
       : transcriptToLines(conv.transcript || "");
 
   const dialogueHistory = savedMessages
-    .filter((m) => (m.who === "You" || m.who === "Ring") && m.text)
-    .map((m) => `${m.who}: ${m.text}`);
+    .map((m) => {
+      if ((m.who === "You" || m.who === "Ring") && m.text) return `${m.who}: ${m.text}`;
+      if (m.result) return formatToolContext(m.result.action, m.result.data);
+      return "";
+    })
+    .filter(Boolean);
 
   return (
     <Assistant

@@ -414,3 +414,44 @@ def test_turn_stream_emits_deltas_and_done(signed_in, monkeypatch):
         assert '"Hello"' in body or '"delta": "Hello"' in body
         assert "event: done" in body
         assert "Hello world\\nnext line" in body
+
+
+def test_read_actions_skip_confirm_and_use_tool_context(signed_in, monkeypatch):
+    monkeypatch.setattr(settings, "groq_api_key", "test")
+
+    # 1. Context validation: id from Tool context is accepted, recipient to is rejected
+    plan_read = assistant.Plan(reply="", action="mail_read", args={"id": "msg_3"})
+    assert assistant.validate_plan(plan_read, ["Tool [mail_list]: 3. id=msg_3 subject='Hello'"]) is None
+    plan_send = assistant.Plan(
+        reply="",
+        action="mail_send",
+        args={"to": "spoof@example.com", "subject": "Hi", "body": "Body"},
+    )
+    assert assistant.validate_plan(plan_send, ["Tool [mail_list]: from=spoof@example.com"]) is not None
+
+    # 2. Read-only action runs immediately without reserve/confirm
+    llm = MagicMock()
+    llm.chat.completions.create = AsyncMock(
+        return_value=MagicMock(
+            choices=[
+                MagicMock(
+                    message=MagicMock(
+                        content='{"reply":"Here are your recent emails.","action":"mail_list","args":{}}'
+                    )
+                )
+            ]
+        )
+    )
+    with (
+        patch.object(assistant, "_get_client", return_value=llm),
+        patch.object(assistant, "reserve") as reserve_mock,
+        patch.object(assistant, "execute", return_value=[{"id": "msg_1"}]) as execute_mock,
+    ):
+        res = client.post("/api/assistant/turn", json={"message": "List my emails"})
+        assert res.status_code == 200
+        data = res.json()
+        assert "pending" not in data
+        assert data["action"] == "mail_list"
+        assert data["result"] == [{"id": "msg_1"}]
+        reserve_mock.assert_not_called()
+        execute_mock.assert_called_once()
