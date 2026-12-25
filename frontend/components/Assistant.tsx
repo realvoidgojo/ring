@@ -1,12 +1,27 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Mic, Phone, Send, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
+import {
+  Brain,
+  Calendar as CalendarIcon,
+  ExternalLink,
+  FileText,
+  Mail,
+  Mic,
+  Phone,
+  Send,
+  Sparkles,
+  Square,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
 import { RingVoiceButton } from "./RingVoiceButton";
 import { postAuthenticated, transcribeAudio } from "@/lib/api";
 
 type Proposal = { pending: string; action: string; args: Record<string, string> };
-type Line = { who: string; text: string; isCode?: boolean };
+type ToolResultPayload = { action: string; data: any };
+type Line = { who: string; text?: string; result?: ToolResultPayload };
 
 const DESTRUCTIVE_ACTIONS = new Set([
   "mail_send",
@@ -23,10 +38,319 @@ const QUICK_PROMPTS = [
   "Search my memories",
 ];
 
+function headerVal(headers: Array<{ name: string; value: string }> | undefined, key: string): string {
+  return headers?.find((h) => h.name.toLowerCase() === key.toLowerCase())?.value || "";
+}
+
+function formatEventTime(slot: { dateTime?: string; date?: string } | undefined): string {
+  if (!slot) return "";
+  const raw = slot.dateTime || slot.date;
+  if (!raw) return "";
+  if (!slot.dateTime) return raw;
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime())
+    ? raw
+    : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function ToolResultCard({
+  action,
+  data,
+  onFollowUp,
+  disabled,
+}: {
+  action: string;
+  data: any;
+  onFollowUp: (prompt: string) => void;
+  disabled: boolean;
+}) {
+  const [showRaw, setShowRaw] = useState(false);
+
+  const renderBody = () => {
+    if ((action === "mail_list" || action === "mail_search") && Array.isArray(data)) {
+      if (data.length === 0) return <p className="text-xs text-zinc-400">No matching emails found.</p>;
+      return (
+        <div className="space-y-2.5">
+          {data.map((m: any) => {
+            const headers = m?.payload?.headers;
+            const subject = headerVal(headers, "Subject") || "(No subject)";
+            const from = headerVal(headers, "From");
+            const date = headerVal(headers, "Date");
+            return (
+              <div
+                key={m.id}
+                className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5 space-y-1.5"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Mail className="h-4 w-4 text-ringaccent shrink-0" />
+                    <span className="font-medium text-sm text-white truncate">{subject}</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => onFollowUp(`Read email ${m.id}`)}
+                    className="shrink-0 rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent transition-colors disabled:opacity-50"
+                  >
+                    Read
+                  </button>
+                </div>
+                {from && <p className="text-xs text-zinc-400 truncate">{from}</p>}
+                {m.snippet && <p className="text-xs text-zinc-300 line-clamp-2">{m.snippet}</p>}
+                {date && <p className="text-[11px] text-zinc-500">{date}</p>}
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    if (action === "mail_read" || action === "draft_read") {
+      const subject = headerVal(data?.headers, "Subject") || "(No subject)";
+      const from = headerVal(data?.headers, "From");
+      const to = headerVal(data?.headers, "To");
+      return (
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 space-y-2.5">
+          <div className="flex items-center gap-2">
+            <Mail className="h-4 w-4 text-ringaccent shrink-0" />
+            <h3 className="font-semibold text-sm text-white">{subject}</h3>
+          </div>
+          {from && <p className="text-xs text-zinc-400">From: {from}</p>}
+          {to && <p className="text-xs text-zinc-400">To: {to}</p>}
+          <div className="border-t border-zinc-800 pt-2.5 text-sm text-zinc-200 whitespace-pre-wrap break-words max-h-64 overflow-y-auto">
+            {data?.text || "(Empty message)"}
+          </div>
+        </div>
+      );
+    }
+
+    if (action === "draft_list") {
+      const drafts = data?.drafts || [];
+      if (drafts.length === 0) return <p className="text-xs text-zinc-400">No drafts found.</p>;
+      return (
+        <div className="space-y-2">
+          {drafts.map((d: any) => (
+            <div
+              key={d.id}
+              className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 px-3.5 py-2.5"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Mail className="h-4 w-4 text-ringaccent shrink-0" />
+                <span className="text-xs text-zinc-300 truncate">Draft ID: {d.id}</span>
+              </div>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onFollowUp(`Read draft ${d.id}`)}
+                className="rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent"
+              >
+                Read
+              </button>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    if (action === "calendar_list") {
+      const items = data?.items || [];
+      if (items.length === 0) return <p className="text-xs text-zinc-400">No upcoming events.</p>;
+      return (
+        <div className="space-y-2.5">
+          {items.map((ev: any) => (
+            <div
+              key={ev.id}
+              className="flex items-start justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5"
+            >
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <CalendarIcon className="h-4 w-4 text-ringaccent shrink-0" />
+                  <span className="font-medium text-sm text-white truncate">
+                    {ev.summary || "Untitled event"}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-400">
+                  {formatEventTime(ev.start)}
+                  {ev.end ? ` — ${formatEventTime(ev.end)}` : ""}
+                </p>
+              </div>
+              {ev.htmlLink && (
+                <a
+                  href={ev.htmlLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] text-zinc-300 hover:border-ringaccent hover:text-ringaccent"
+                >
+                  Open <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    if (action === "drive_search") {
+      const files = data?.files || [];
+      if (files.length === 0) return <p className="text-xs text-zinc-400">No Drive files found.</p>;
+      return (
+        <div className="space-y-2">
+          {files.map((f: any) => (
+            <div
+              key={f.id}
+              className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5"
+            >
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-ringaccent shrink-0" />
+                  <span className="font-medium text-sm text-white truncate">{f.name}</span>
+                </div>
+                <p className="text-[11px] text-zinc-500 truncate">{f.mimeType}</p>
+              </div>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onFollowUp(`Read Drive file ${f.id}`)}
+                className="shrink-0 rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent"
+              >
+                Read
+              </button>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    if (action === "drive_read") {
+      return (
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 space-y-2">
+          <div className="flex items-center gap-2">
+            <FileText className="h-4 w-4 text-ringaccent shrink-0" />
+            <h3 className="font-semibold text-sm text-white">{data?.name || "Drive file"}</h3>
+          </div>
+          <div className="border-t border-zinc-800 pt-2.5 text-sm text-zinc-200 whitespace-pre-wrap break-words max-h-64 overflow-y-auto">
+            {data?.text || "(Binary or non-text file)"}
+          </div>
+        </div>
+      );
+    }
+
+    if (action === "notion_search" && Array.isArray(data)) {
+      if (data.length === 0) return <p className="text-xs text-zinc-400">No Notion pages found.</p>;
+      return (
+        <div className="space-y-2">
+          {data.map((p: any) => (
+            <div
+              key={p.id}
+              className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className="h-4 w-4 text-ringaccent shrink-0" />
+                <span className="font-medium text-sm text-white truncate">{p.title || "Untitled"}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {p.url && (
+                  <a
+                    href={p.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] text-zinc-300 hover:border-ringaccent"
+                  >
+                    Open <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onFollowUp(`Read Notion page ${p.id}`)}
+                  className="rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent"
+                >
+                  Read
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    if (action === "notion_read" && typeof data === "string") {
+      return (
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 text-sm text-zinc-200 whitespace-pre-wrap break-words max-h-64 overflow-y-auto">
+          {data || "(Empty Notion page)"}
+        </div>
+      );
+    }
+
+    if (action === "memory_search" && Array.isArray(data)) {
+      if (data.length === 0) return <p className="text-xs text-zinc-400">No matching memories found.</p>;
+      return (
+        <div className="space-y-2.5">
+          {data.map((m: any, idx: number) => (
+            <div
+              key={idx}
+              className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5 space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs text-ringaccent font-medium">
+                  <Brain className="h-3.5 w-3.5" />
+                  Memory
+                </div>
+                {typeof m.score === "number" && (
+                  <span className="rounded-full bg-ringaccent/10 px-2 py-0.5 text-[11px] text-ringaccent">
+                    {Math.round(m.score * 100)}% match
+                  </span>
+                )}
+              </div>
+              <p className="text-sm text-zinc-200 whitespace-pre-wrap break-words">{m.text}</p>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    return (
+      <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5 text-xs text-zinc-300 space-y-1">
+        {data && typeof data === "object" ? (
+          Object.entries(data).map(([k, v]) => (
+            <div key={k} className="flex gap-2 break-all">
+              <span className="font-medium text-zinc-400">{k}:</span>
+              <span>{typeof v === "string" ? v : JSON.stringify(v)}</span>
+            </div>
+          ))
+        ) : (
+          <span>{String(data)}</span>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="w-full space-y-1.5">
+      {renderBody()}
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={() => setShowRaw((v) => !v)}
+          className="text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors"
+        >
+          {showRaw ? "Hide raw data" : "Raw data"}
+        </button>
+      </div>
+      {showRaw && (
+        <pre className="w-full overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs text-zinc-400">
+          {JSON.stringify(data, null, 2)}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?: boolean }) {
   const [mode, setMode] = useState<"chat" | "vapi">("chat");
   const [lines, setLines] = useState<Line[]>([]);
   const [draft, setDraft] = useState("");
+  const [liveDictation, setLiveDictation] = useState("");
   const [proposal, setProposal] = useState<Proposal>();
   const [phase, setPhase] = useState("");
   const [busy, setBusy] = useState(false);
@@ -34,6 +358,8 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [speechAvailable, setSpeechAvailable] = useState(false);
   const [recorderAvailable, setRecorderAvailable] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const [saved, setSaved] = useState(0);
   const [demoDraft, setDemoDraft] = useState("");
 
@@ -41,15 +367,27 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
   const mic = useRef<any>(undefined);
   const mediaRecorder = useRef<MediaRecorder | null>(null);
   const mediaStream = useRef<MediaStream | null>(null);
+  const audioCtx = useRef<AudioContext | null>(null);
+  const meterTimer = useRef<number | undefined>(undefined);
+  const secondsTimer = useRef<number | undefined>(undefined);
+  const peakAudio = useRef(0);
   const audioChunks = useRef<Blob[]>([]);
   const preferWhisper = useRef(false);
   const dialogue = useRef<string[]>([]);
   const bottom = useRef<HTMLDivElement>(null);
 
-  const add = (who: string, text: string, isCode = false) =>
-    setLines((prev) => [...prev, { who, text, isCode }]);
+  const add = (who: string, text?: string, result?: ToolResultPayload) =>
+    setLines((prev) => [...prev, { who, text, result }]);
 
   function stopAudioStreams() {
+    if (meterTimer.current) window.clearInterval(meterTimer.current);
+    if (secondsTimer.current) window.clearInterval(secondsTimer.current);
+    meterTimer.current = undefined;
+    secondsTimer.current = undefined;
+    setMicLevel(0);
+    setRecordSeconds(0);
+    audioCtx.current?.close().catch(() => {});
+    audioCtx.current = null;
     mediaStream.current?.getTracks().forEach((t) => t.stop());
     mediaStream.current = null;
     mediaRecorder.current = null;
@@ -65,6 +403,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
     }
     stopAudioStreams();
     window.speechSynthesis?.cancel();
+    setLiveDictation("");
     setPhase("");
   }
 
@@ -80,7 +419,6 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
     setSpeechAvailable(hasRecognition);
     setRecorderAvailable(hasMediaRecorder);
 
-    // Brave disables Google's Web Speech API endpoint; use Whisper directly there.
     if (typeof navigator !== "undefined" && (navigator as any).brave) {
       preferWhisper.current = true;
     }
@@ -110,6 +448,36 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       mediaStream.current = stream;
+      peakAudio.current = 0;
+
+      try {
+        const ctx = new AudioContext();
+        audioCtx.current = ctx;
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        meterTimer.current = window.setInterval(() => {
+          analyser.getByteTimeDomainData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) {
+            const v = (data[i] - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / data.length);
+          if (rms > peakAudio.current) peakAudio.current = rms;
+          setMicLevel(Math.min(100, Math.round(rms * 400)));
+        }, 100);
+      } catch {
+        peakAudio.current = 1;
+      }
+
+      setRecordSeconds(0);
+      secondsTimer.current = window.setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+
       const recorder = new MediaRecorder(stream);
       mediaRecorder.current = recorder;
       audioChunks.current = [];
@@ -120,16 +488,25 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
 
       recorder.onstop = async () => {
         const chunks = audioChunks.current;
+        const heardAudio = peakAudio.current >= 0.012;
         stopAudioStreams();
         if (!active.current || chunks.length === 0) {
           setPhase("");
           return;
         }
         const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        if (!heardAudio || blob.size < 1200) {
+          setNotice("No speech detected. Speak clearly into your mic and click Stop & send.");
+          setPhase("");
+          active.current = false;
+          return;
+        }
+
         setPhase("Transcribing…");
         setNotice("");
         try {
-          const res = await transcribeAudio(blob);
+          const lang = (navigator.language || "en").split("-")[0] || "en";
+          const res = await transcribeAudio(blob, lang);
           const text = (res.text || "").trim();
           if (!text) {
             setNotice("Didn't catch any speech. Try speaking closer to the mic or type below.");
@@ -137,7 +514,9 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
             active.current = false;
             return;
           }
+          setLiveDictation(text);
           await send(text);
+          setLiveDictation("");
         } catch {
           setNotice("Voice transcription failed. Check microphone permissions or type below.");
           setPhase("");
@@ -146,7 +525,8 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
       };
 
       setNotice("");
-      setPhase("Recording… click Stop to send");
+      setLiveDictation("");
+      setPhase("Recording…");
       recorder.start();
     } catch {
       stopAudioStreams();
@@ -186,12 +566,23 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
     const input = new Recognition();
     mic.current = input;
     input.lang = navigator.language;
+    input.interimResults = true;
     let heard = false;
 
     input.onresult = (event: any) => {
       if (!active.current || mic.current !== input || heard) return;
-      heard = true;
-      void send(event.results[0][0].transcript);
+      let text = "";
+      let isFinal = false;
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        text += event.results[i][0].transcript;
+        if (event.results[i].isFinal) isFinal = true;
+      }
+      setLiveDictation(text);
+      if (isFinal && text.trim()) {
+        heard = true;
+        setLiveDictation("");
+        void send(text);
+      }
     };
 
     input.onend = () => {
@@ -207,6 +598,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
         if (!demo && recorderAvailable && (errCode === "network" || errCode === "service-not-allowed")) {
           preferWhisper.current = true;
           mic.current = undefined;
+          setLiveDictation("");
           void startWhisperRecording();
           return;
         }
@@ -220,6 +612,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
     };
 
     setNotice("");
+    setLiveDictation("");
     setPhase("Listening…");
     try {
       input.start();
@@ -237,8 +630,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
   function speak(reply: string, pause: boolean) {
     if (!active.current) return;
     if (!ttsEnabled || !window.speechSynthesis) {
-      if (pause) stop();
-      else if (preferWhisper.current) {
+      if (pause || preferWhisper.current) {
         active.current = false;
         setPhase("");
       } else {
@@ -314,6 +706,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
 
   async function decide(choice: "confirm" | "cancel") {
     if (!proposal) return;
+    const executedAction = proposal.action;
     stop();
     setBusy(true);
     setNotice("");
@@ -332,14 +725,14 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
 
       const data = await postAuthenticated(`/api/assistant/${proposal.pending}/${choice}`, {});
       add("Ring", choice === "cancel" ? "Cancelled." : "Completed.");
-      if (data.result) {
+      if (data.result !== undefined && data.result !== null) {
         const source =
-          proposal.action === "memory_search"
+          executedAction === "memory_search"
             ? "Memory"
-            : proposal.action.startsWith("notion_")
+            : executedAction.startsWith("notion_")
               ? "Notion"
               : "Google";
-        add(source, JSON.stringify(data.result, null, 2), true);
+        add(source, undefined, { action: executedAction, data: data.result });
       }
     } catch (err: any) {
       setNotice(err?.message || "Couldn't confirm the action. Check My Apps before retrying.");
@@ -430,7 +823,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
         />
       ) : (
         <div className="rounded-2xl border border-ringborder/60 bg-ringcard/90 p-4 md:p-6 space-y-4 shadow-xl">
-          <div role="log" className="min-h-[260px] max-h-[52vh] overflow-y-auto pr-1 space-y-4">
+          <div role="log" className="min-h-[260px] max-h-[54vh] overflow-y-auto pr-1 space-y-4">
             {lines.length === 0 && (
               <div className="flex flex-col items-start justify-center py-8 space-y-4">
                 <p className="text-sm text-zinc-400">
@@ -462,10 +855,13 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
               return (
                 <div key={i} className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}>
                   <span className="mb-1 text-[11px] font-medium text-zinc-500">{line.who}</span>
-                  {line.isCode ? (
-                    <pre className="w-full overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs text-zinc-300">
-                      {line.text}
-                    </pre>
+                  {line.result ? (
+                    <ToolResultCard
+                      action={line.result.action}
+                      data={line.result.data}
+                      disabled={busy || !!proposal}
+                      onFollowUp={(prompt) => void send(prompt)}
+                    />
                   ) : (
                     <div
                       className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words ${
@@ -489,6 +885,28 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
                 Sample draft
               </h2>
               {demoDraft}
+            </div>
+          )}
+
+          {(isRecordingWhisper || liveDictation) && (
+            <div className="rounded-xl border border-ringaccent/30 bg-ringaccent/5 px-3.5 py-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-ringaccent">
+                  {isRecordingWhisper
+                    ? `Recording (${recordSeconds}s) — speak clearly, then click Stop & send`
+                    : "Hearing:"}
+                </span>
+                {isRecordingWhisper && <span className="text-zinc-400">Whisper</span>}
+              </div>
+              {isRecordingWhisper && (
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                  <div
+                    className="h-full bg-ringaccent transition-all duration-100"
+                    style={{ width: `${Math.max(6, micLevel)}%` }}
+                  />
+                </div>
+              )}
+              {liveDictation && <p className="text-sm text-zinc-100">{liveDictation}</p>}
             </div>
           )}
 
@@ -552,7 +970,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
                 maxLength={4000}
                 className="min-w-0 flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-3 text-sm text-white placeholder:text-zinc-500 focus:border-ringaccent focus:outline-none disabled:opacity-60"
                 aria-label="Message"
-                placeholder="Message Ring…"
+                placeholder={liveDictation || "Message Ring…"}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
               />

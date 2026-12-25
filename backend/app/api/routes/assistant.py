@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from googleapiclient.http import MediaIoBaseUpload
 from pydantic import BaseModel, Field, ValidationError
 
@@ -147,6 +147,7 @@ async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
 @router.post("/transcribe")
 async def transcribe(
     file: UploadFile = File(...),
+    language: str = Form(default="en"),
     user_id: UUID = Depends(get_current_user_id),
 ):
     if not settings.groq_api_key:
@@ -156,10 +157,13 @@ async def transcribe(
         raise HTTPException(400, "Empty audio recording")
     if len(raw) > 10 * 1024 * 1024:
         raise HTTPException(413, "Audio recording too large")
+    lang = re.sub(r"[^a-zA-Z]", "", language.split("-")[0])[:2].lower() or "en"
     try:
         result = await _get_client().audio.transcriptions.create(
             file=(file.filename or "voice.webm", raw),
             model="whisper-large-v3-turbo",
+            language=lang,
+            temperature=0.0,
         )
         return {"text": (getattr(result, "text", None) or "").strip()}
     except Exception:
@@ -243,7 +247,7 @@ def execute(service, action, args):
                 orderBy="startTime",
                 timeMin=datetime.now(timezone.utc).isoformat(),
                 maxResults=10,
-                fields="items(id,summary,start,end)",
+                fields="items(id,summary,start,end,htmlLink)",
             ).execute()
         if action == "calendar_create":
             return events.insert(

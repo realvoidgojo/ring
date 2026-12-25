@@ -251,7 +251,7 @@ export async function postAuthenticated(path: string, payload: unknown) {
   return apiFetch(path, { method: "POST", headers: await getAuthHeaders(), body: JSON.stringify(payload) });
 }
 
-export async function transcribeAudio(blob: Blob): Promise<{ text: string }> {
+export async function transcribeAudio(blob: Blob, language = "en"): Promise<{ text: string }> {
   const token = await getAuthToken();
   if (!token) {
     if (typeof window !== "undefined") window.location.href = "/login";
@@ -259,6 +259,7 @@ export async function transcribeAudio(blob: Blob): Promise<{ text: string }> {
   }
   const form = new FormData();
   form.append("file", blob, "voice.webm");
+  form.append("language", language);
   const res = await fetch(`${API}/api/assistant/transcribe`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
