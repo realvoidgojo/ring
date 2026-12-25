@@ -521,7 +521,7 @@ def execute(service, action, args):
             return "".join(html_fallback(child) for child in part.get("parts", []))
 
         raw_text = plain(payload)
-        raw_html = "" if raw_text else html_fallback(payload)
+        raw_html = html_fallback(payload)
         cleaned = _clean_email_text(raw_text) if isinstance(raw_text, str) and raw_text else (
             _html_to_text(raw_html) if isinstance(raw_html, str) and raw_html else ""
         )
@@ -534,6 +534,7 @@ def execute(service, action, args):
                 if h["name"] in ("From", "To", "Subject")
             ],
             "text": (cleaned or fallback_text)[:10000],
+            "html": raw_html[:100000] if isinstance(raw_html, str) and raw_html.strip() else None,
         }
     if action == "mail_trash":
         return messages.trash(userId="me", id=key).execute()

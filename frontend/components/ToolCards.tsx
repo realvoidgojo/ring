@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Brain, Calendar as CalendarIcon, ExternalLink, FileText, Mail } from "lucide-react";
 
 function sanitizeEmailBody(raw: string): string {
@@ -42,18 +42,61 @@ function renderTextWithShortLinks(text: string): ReactNode[] {
   });
 }
 
+function buildGmailSrcDoc(sanitizedHtml: string): string {
+  const headInjection =
+    '<base target="_blank" rel="noopener noreferrer">' +
+    "<style>html,body{margin:0;padding:12px;background:#ffffff;color:#1f1f1f;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;overflow-x:hidden;}img{max-width:100%;height:auto;}table{max-width:100%!important;}</style>";
+  if (/<head[^>]*>/i.test(sanitizedHtml)) {
+    return sanitizedHtml.replace(/<head[^>]*>/i, (m) => `${m}${headInjection}`);
+  }
+  return `<!doctype html><html><head>${headInjection}</head><body>${sanitizedHtml}</body></html>`;
+}
+
 function EmailReaderCard({
   subject,
   from,
   to,
   rawText,
+  rawHtml,
 }: {
   subject: string;
   from: string;
   to: string;
   rawText: string;
+  rawHtml?: string | null;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [viewMode, setViewMode] = useState<"html" | "text">(rawHtml ? "html" : "text");
+  const [sanitizedHtml, setSanitizedHtml] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    if (!rawHtml) {
+      setSanitizedHtml("");
+      return;
+    }
+    setViewMode("html");
+    void import("dompurify").then((mod) => {
+      if (!active) return;
+      const purify = mod.default;
+      const clean = purify.sanitize(rawHtml, {
+        WHOLE_DOCUMENT: true,
+        ADD_TAGS: ["style"],
+        FORBID_TAGS: ["script", "iframe", "object", "embed", "form", "input", "textarea", "select", "button", "meta"],
+        FORBID_ATTR: ["onerror", "onload", "onclick", "onmouseover", "onfocus", "srcdoc"],
+      });
+      setSanitizedHtml(clean);
+    });
+    return () => {
+      active = false;
+    };
+  }, [rawHtml]);
+
+  const srcDoc = useMemo(
+    () => (sanitizedHtml ? buildGmailSrcDoc(sanitizedHtml) : ""),
+    [sanitizedHtml]
+  );
+
   const cleaned = sanitizeEmailBody(rawText);
   const lines = cleaned.split("\n");
   const isLong = lines.length > 10 || cleaned.length > 650;
@@ -64,31 +107,57 @@ function EmailReaderCard({
 
   return (
     <div className="w-full rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 md:p-5 space-y-3">
-      <div className="space-y-1.5">
-        <div className="flex items-start gap-2.5">
-          <Mail className="mt-0.5 h-4 w-4 text-ringaccent shrink-0" />
-          <h3 className="text-sm font-semibold text-white leading-snug">{subject}</h3>
-        </div>
-        {(from || to) && (
-          <div className="space-y-0.5 pl-6 text-xs text-zinc-400">
-            {from && <p className="truncate">From: {from}</p>}
-            {to && <p className="truncate">To: {to}</p>}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 space-y-1.5 flex-1">
+          <div className="flex items-start gap-2.5">
+            <Mail className="mt-0.5 h-4 w-4 text-ringaccent shrink-0" />
+            <h3 className="text-sm font-semibold text-white leading-snug">{subject}</h3>
           </div>
-        )}
+          {(from || to) && (
+            <div className="space-y-0.5 pl-6 text-xs text-zinc-400">
+              {from && <p className="truncate">From: {from}</p>}
+              {to && <p className="truncate">To: {to}</p>}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {rawHtml && (
+            <button
+              type="button"
+              onClick={() => setViewMode((v) => (v === "html" ? "text" : "html"))}
+              className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-800 hover:text-white transition-colors duration-150"
+            >
+              {viewMode === "html" ? "Plain text" : "Rich view"}
+            </button>
+          )}
+          {(viewMode === "html" && srcDoc) || isLong ? (
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-800 hover:text-white transition-colors duration-150"
+            >
+              {expanded ? "Compact" : "Expand"}
+            </button>
+          ) : null}
+        </div>
       </div>
 
-      <div className="border-t border-zinc-800 pt-3 text-sm leading-relaxed text-zinc-200 whitespace-pre-wrap break-words">
-        {cleaned ? renderTextWithShortLinks(displayText) : "(Empty message)"}
-      </div>
-
-      {isLong && (
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="text-xs font-medium text-zinc-400 hover:text-white transition-colors duration-150"
-        >
-          {expanded ? "Show less" : "Show full email"}
-        </button>
+      {viewMode === "html" && srcDoc ? (
+        <div className="overflow-hidden rounded-xl border border-zinc-700 bg-white">
+          <iframe
+            title={subject}
+            sandbox="allow-popups allow-popups-to-escape-sandbox"
+            srcDoc={srcDoc}
+            className={`w-full border-0 bg-white transition-[height] duration-150 ${
+              expanded ? "h-[720px]" : "h-[460px]"
+            }`}
+          />
+        </div>
+      ) : (
+        <div className="border-t border-zinc-800 pt-3 text-sm leading-relaxed text-zinc-200 whitespace-pre-wrap break-words">
+          {cleaned ? renderTextWithShortLinks(displayText) : "(Empty message)"}
+        </div>
       )}
     </div>
   );
@@ -192,6 +261,7 @@ export function ToolResultCard({
           from={from}
           to={to}
           rawText={data?.text || ""}
+          rawHtml={data?.html}
         />
       );
     }

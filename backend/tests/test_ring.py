@@ -470,3 +470,24 @@ def test_clean_email_text_strips_mso_and_spacers():
     assert "<v:roundrect>" not in cleaned
     assert "\u034f" not in cleaned
     assert "Hello\n\nbutton\nhttps://accounts.google.com/long?a=1\n\nWorld" == cleaned
+
+
+def test_mail_read_returns_html_part():
+    import base64
+
+    html_b64 = base64.urlsafe_b64encode(b"<div><b>Hi</b></div>").decode()
+    txt_b64 = base64.urlsafe_b64encode(b"Hi plain").decode()
+    service = MagicMock()
+    service.get_gmail_service.return_value.users.return_value.messages.return_value.get.return_value.execute.return_value = {
+        "snippet": "Hi",
+        "payload": {
+            "headers": [{"name": "Subject", "value": "Welcome"}],
+            "parts": [
+                {"mimeType": "text/plain", "body": {"data": txt_b64}},
+                {"mimeType": "text/html", "body": {"data": html_b64}},
+            ],
+        },
+    }
+    res = assistant.execute(service, "mail_read", {"id": "m1"})
+    assert res["text"] == "Hi plain"
+    assert res["html"] == "<div><b>Hi</b></div>"
