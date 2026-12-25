@@ -322,3 +322,95 @@ def test_vapi_voice_tools_and_prepare(signed_in):
         assert ok_res.json()["pending"] == req_id
         assert ok_res.json()["action"] == "mail_send"
         reserve_mock.assert_called_once()
+
+
+def test_conversation_autosave_patch_and_delete(signed_in):
+    from app.api.routes import conversations as conv_routes
+
+    cid = str(uuid4())
+    row = {
+        "id": cid,
+        "user_id": str(uid),
+        "transcript": "You: Draft an email\nRing: Who should I send it to?",
+        "summary": "Draft an email",
+        "messages": [
+            {"who": "You", "text": "Draft an email"},
+            {"who": "Ring", "text": "Who should I send it to?"},
+        ],
+        "duration_seconds": None,
+        "tags": ["chat"],
+        "created_at": "2026-12-25T10:00:00+00:00",
+        "updated_at": "2026-12-25T10:00:00+00:00",
+    }
+
+    with (
+        patch.object(pipeline.DB, "upsert") as upsert_mock,
+        patch.object(conv_routes, "process_conversation") as extract_mock,
+    ):
+        upsert_mock.return_value.data = [row]
+        res = client.post(
+            "/api/conversations",
+            json={
+                "transcript": row["transcript"],
+                "messages": row["messages"],
+                "tags": ["chat"],
+                "extract": False,
+            },
+        )
+        assert res.status_code == 200
+        assert res.json()["conversation"]["summary"] == "Draft an email"
+        extract_mock.assert_not_called()
+
+    updated = {**row, "transcript": row["transcript"] + "\nYou: ada@example.com"}
+    with (
+        patch.object(DatabaseService, "get_by_id", return_value=row),
+        patch.object(DatabaseService, "update") as update_mock,
+    ):
+        update_mock.return_value.data = [updated]
+        patch_res = client.patch(
+            f"/api/conversations/{cid}",
+            json={"transcript": updated["transcript"], "extract": False},
+        )
+        assert patch_res.status_code == 200
+        assert "ada@example.com" in patch_res.json()["conversation"]["transcript"]
+
+    with (
+        patch.object(DatabaseService, "get_by_id", return_value={**row, "user_id": str(uuid4())}),
+        patch.object(DatabaseService, "delete") as delete_mock,
+    ):
+        assert client.delete(f"/api/conversations/{cid}").status_code == 404
+        delete_mock.assert_not_called()
+
+    with (
+        patch.object(DatabaseService, "get_by_id", return_value=row),
+        patch.object(DatabaseService, "delete") as delete_mock,
+    ):
+        del_res = client.delete(f"/api/conversations/{cid}")
+        assert del_res.status_code == 200
+        assert del_res.json() == {"ok": True}
+        delete_mock.assert_called_once_with("conversations", cid)
+
+
+def test_turn_stream_emits_deltas_and_done(signed_in, monkeypatch):
+    monkeypatch.setattr(settings, "groq_api_key", "test")
+
+    async def fake_stream():
+        for tok in [
+            '{"action":"","args":{},"reply":"Hello',
+            ' world\\nnext line',
+            '"}',
+        ]:
+            chunk = MagicMock()
+            chunk.choices = [MagicMock(delta=MagicMock(content=tok))]
+            yield chunk
+
+    llm = MagicMock()
+    llm.chat.completions.create = AsyncMock(return_value=fake_stream())
+    with patch.object(assistant, "_get_client", return_value=llm):
+        res = client.post("/api/assistant/turn/stream", json={"message": "Hi"})
+        assert res.status_code == 200
+        body = res.text
+        assert "event: delta" in body
+        assert '"Hello"' in body or '"delta": "Hello"' in body
+        assert "event: done" in body
+        assert "Hello world\\nnext line" in body

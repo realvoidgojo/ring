@@ -1,265 +1,388 @@
 "use client";
 
-import { ReactNode, useState, useEffect } from "react";
+import { ReactNode, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { MessageSquare, Mic, RotateCcw, Box, CheckSquare, Brain, LogOut, Menu, X, Bell, Calendar, LayoutGrid, MoreHorizontal } from "lucide-react";
-import { AnimatePresence, motion } from "framer-motion";
-import { getRealUserId, MOCK_USER_ID } from "@/lib/user";
+import {
+  Bell,
+  Box,
+  Brain,
+  Calendar,
+  CheckSquare,
+  LogOut,
+  Menu,
+  MessageSquare,
+  PanelLeft,
+  SquarePen,
+  Trash2,
+  X,
+} from "lucide-react";
+import { getRealUserId, isDemoUser, MOCK_USER_ID } from "@/lib/user";
+import { MOCK_CONVERSATIONS } from "@/lib/demoData";
 import { clearSession } from "@/lib/auth";
-import { listReminders, getProfile } from "@/lib/api";
+import {
+  deleteConversation,
+  getProfile,
+  listConversations,
+  listReminders,
+} from "@/lib/api";
+import type { Conversation } from "@/lib/types";
 import { OnboardingModal } from "@/components/OnboardingModal";
 
+const WORKSPACE_LINKS = [
+  { href: "/dashboard/tasks", icon: CheckSquare, label: "Tasks" },
+  { href: "/dashboard/reminders", icon: Bell, label: "Reminders" },
+  { href: "/dashboard/calendar", icon: Calendar, label: "Calendar" },
+  { href: "/dashboard/memory", icon: Brain, label: "Memory" },
+  { href: "/dashboard/apps", icon: Box, label: "Apps" },
+];
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
-  const [due, setDue] = useState<string[]>([]);
   const pathname = usePathname();
   const router = useRouter();
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [profile, setProfile] = useState<{ display_name: string | null, onboarded: boolean } | null>(null);
+  const [due, setDue] = useState<string[]>([]);
+  const [chats, setChats] = useState<Conversation[]>([]);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [profile, setProfile] = useState<{ display_name: string | null; onboarded: boolean } | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [demoMode, setDemoMode] = useState(false);
 
-  const getLinkClass = (href: string) => {
-    const isActive = pathname === href;
-    const baseClass = "flex items-center gap-3 px-3 py-2 text-sm font-medium transition-all duration-200 rounded-xl";
-    const activeClass = "bg-ringaccent/10 text-ringaccent shadow-[0_0_15px_rgba(0,178,156,0.1)]";
-    const inactiveClass = "text-zinc-500 hover:text-zinc-100 hover:bg-white/5";
+  const loadChats = useCallback(async () => {
+    if (await isDemoUser()) {
+      setDemoMode(true);
+      setChats(MOCK_CONVERSATIONS);
+      return;
+    }
+    const userId = await getRealUserId();
+    if (!userId || userId === MOCK_USER_ID) return;
+    try {
+      const rows = await listConversations(userId);
+      setChats(rows);
+    } catch {
+      /* Retry when network or session recovers. */
+    }
+  }, []);
 
-    return `${baseClass} ${isActive ? activeClass : inactiveClass}`;
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let disposed = false;
+
+    const init = async () => {
+      await loadChats();
+      const demo = await isDemoUser();
+      const userId = await getRealUserId();
+      if (demo || !userId || userId === MOCK_USER_ID || disposed) return;
+
+      const checkReminders = async () => {
+        if (disposed || document.hidden) return;
+        try {
+          const rows = await listReminders(userId);
+          const titles = rows
+            .filter((r) => r.status === "pending" && Date.parse(r.remind_at) <= Date.now())
+            .map((r) => r.title);
+          if (!disposed) setDue(titles);
+        } catch {
+          /* Retry when active. */
+        }
+      };
+
+      void checkReminders();
+      timer = setInterval(checkReminders, 60000);
+
+      try {
+        const prof = await getProfile();
+        if (!disposed) {
+          setProfile(prof);
+          if (!prof.onboarded) setShowOnboarding(true);
+        }
+      } catch {
+        /* Profile fetch failed silently. */
+      }
+    };
+
+    void init();
+
+    const onChatsUpdated = () => {
+      void loadChats();
+    };
+    window.addEventListener("ring:conversations-updated", onChatsUpdated);
+    return () => {
+      disposed = true;
+      if (timer) clearInterval(timer);
+      window.removeEventListener("ring:conversations-updated", onChatsUpdated);
+    };
+  }, [loadChats]);
+
+  useEffect(() => {
+    setMobileDrawerOpen(false);
+  }, [pathname]);
+
+  const startNewChat = () => {
+    setMobileDrawerOpen(false);
+    if (pathname === "/dashboard") {
+      window.dispatchEvent(new CustomEvent("ring:new-chat"));
+    } else {
+      router.push("/dashboard");
+    }
   };
 
-  const logout = async () => {
+  const handleDeleteChat = async (e: React.MouseEvent, id: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const previous = chats;
+    setChats((prev) => prev.filter((c) => c.id !== id));
+    if (!demoMode) {
+      try {
+        await deleteConversation(id);
+      } catch {
+        setChats(previous);
+        return;
+      }
+    }
+    if (pathname === `/dashboard/conversations/${id}`) {
+      router.push("/dashboard");
+    }
+  };
+
+  const logout = () => {
     clearSession();
     localStorage.clear();
     router.push("/");
   };
 
-  useEffect(() => {
-    let timer: ReturnType<typeof setInterval> | undefined;
-    let disposed = false;
-    const init = async () => {
-      const userId = await getRealUserId();
-      if (!userId || userId === MOCK_USER_ID) return;
+  const currentPageLabel =
+    WORKSPACE_LINKS.find((l) => pathname.startsWith(l.href))?.label ||
+    (pathname.startsWith("/dashboard/conversations/")
+      ? chats.find((c) => `/dashboard/conversations/${c.id}` === pathname)?.summary || "Chat"
+      : "Ring");
 
-      const check = async () => {
-        if (disposed || document.hidden) return;
-        try {
-          const rows = await listReminders(userId);
-          const titles = rows.filter(r => r.status === "pending" && Date.parse(r.remind_at) <= Date.now()).map(r => r.title);
-          if (!disposed) setDue(titles);
-        } catch { /* Try again when the dashboard is active. */ }
-      };
-      if (disposed) return;
-      void check();
-      timer = setInterval(check, 60000);
-      // Fetch Profile
-      try {
-        const prof = await getProfile();
-        setProfile(prof);
-        if (!prof.onboarded) {
-          setShowOnboarding(true);
-        }
-      } catch (err) {
-        console.error("Failed to fetch profile", err);
-      }
+  const isChatRoute =
+    pathname === "/dashboard" ||
+    pathname === "/dashboard/record" ||
+    pathname === "/dashboard/chat" ||
+    pathname === "/dashboard/journal" ||
+    pathname.startsWith("/dashboard/conversations/");
 
-    };
-    init();
-    return () => { disposed = true; clearInterval(timer); };
-    }, []);
+  const displayName = profile?.display_name || (demoMode ? "Demo User" : "Account");
+  const initial = displayName.trim().charAt(0).toUpperCase() || "R";
 
-
-  const navLinks = [
-    { href: "/dashboard", icon: MessageSquare, label: "Conversations" },
-    { href: "/dashboard/record", icon: Mic, label: "Talk to Ring" },
-    { href: "/dashboard/journal", icon: RotateCcw, label: "Journal" },
-  ];
-
-  const featureLinks = [
-    { href: "/dashboard/apps", icon: Box, label: "My Apps" },
-    { href: "/dashboard/tasks", icon: CheckSquare, label: "Tasks" },
-    { href: "/dashboard/reminders", icon: Bell, label: "Reminders" },
-    { href: "/dashboard/memory", icon: Brain, label: "Memories" },
-    { href: "/dashboard/calendar", icon: Calendar, label: "Calendar" },
-  ];
-
-  const mobileNavLinks = [
-    { href: "/dashboard", icon: MessageSquare, label: "Home" },
-    { href: "/dashboard/journal", icon: RotateCcw, label: "Journal" },
-    { href: "/dashboard/record", icon: Mic, label: "Talk to Ring" },
-    { href: "/dashboard/memory", icon: Brain, label: "Memory" },
-  ];
-
-  const SidebarContent = () => (
-    <div className="flex flex-col h-full">
-      <div className="p-4 pl-6 flex items-center justify-between">
-        <div className="flex items-center gap-2 font-bold text-xl tracking-tighter">
-          <span className="text-white">ring</span>
-          <span className="text-[10px] bg-ringaccent/20 text-ringaccent px-1.5 py-0.5 rounded uppercase font-bold">Beta</span>
-        </div>
-      </div>
-
-      <div className="px-6 mb-2">
-        <div className="text-[10px] font-bold text-zinc-600 uppercase tracking-[0.2em] mb-1">User</div>
-        <div className="text-sm font-medium text-zinc-300 truncate">
-          {profile?.display_name || "New User"}
-        </div>
-      </div>
-
-      <nav className="flex-1 overflow-y-auto px-4 py-2 space-y-1.5 mt-4">
-        {navLinks.map((link) => (
-          <Link key={link.href} href={link.href as any} className={getLinkClass(link.href)}>
-            <link.icon className="w-4 h-4" />
-            {link.label}
-          </Link>
-        ))}
-
-        <div className="mt-8 mb-2 px-3 text-[10px] font-bold text-zinc-600 uppercase tracking-[0.2em]">Features</div>
-
-        {featureLinks.map((link) => (
-          <Link key={link.href} href={link.href as any} className={getLinkClass(link.href)}>
-            <link.icon className="w-4 h-4" />
-            {link.label}
-          </Link>
-        ))}
-      </nav>
-
-      <div className="p-4 border-t border-ringborder">
+  const renderSidebar = (mobile = false) => (
+    <div className="flex h-full flex-col bg-[#0f0f10] text-zinc-200">
+      <div className="flex h-14 items-center justify-between px-3">
         <button
-          onClick={logout}
-          className="flex items-center gap-3 px-3 py-2 w-full text-sm font-medium text-zinc-500 hover:text-red-400 hover:bg-red-400/5 transition-all duration-200 rounded-xl"
+          type="button"
+          onClick={startNewChat}
+          className="px-2 text-base font-semibold tracking-tight text-white"
         >
-          <LogOut className="w-4 h-4" />
-          Logout
+          Ring
+        </button>
+        {mobile ? (
+          <button
+            type="button"
+            onClick={() => setMobileDrawerOpen(false)}
+            aria-label="Close menu"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors duration-150"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setDesktopSidebarOpen(false)}
+            aria-label="Collapse sidebar"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors duration-150"
+          >
+            <PanelLeft className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      <div className="px-3 pb-3">
+        <button
+          type="button"
+          onClick={startNewChat}
+          className="flex w-full items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-900/80 px-3 py-2.5 text-sm font-medium text-white hover:bg-zinc-800 transition-colors duration-150"
+        >
+          <SquarePen className="h-4 w-4 text-zinc-300 shrink-0" />
+          New chat
+        </button>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto px-2 space-y-6">
+        <div className="space-y-0.5">
+          {WORKSPACE_LINKS.map((link) => {
+            const active = pathname === link.href || pathname.startsWith(link.href + "/");
+            return (
+              <Link
+                key={link.href}
+                href={link.href as any}
+                className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-150 ${
+                  active
+                    ? "bg-zinc-800 text-white"
+                    : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
+                }`}
+              >
+                <link.icon className="h-4 w-4 shrink-0" />
+                {link.label}
+              </Link>
+            );
+          })}
+        </div>
+
+        <div className="space-y-1">
+          <div className="px-3 pb-1 text-xs font-medium text-zinc-500">Chats</div>
+          {chats.length === 0 ? (
+            <p className="px-3 py-2 text-xs text-zinc-500">No chats yet.</p>
+          ) : (
+            <div className="space-y-0.5">
+              {chats.map((chat) => {
+                const href = `/dashboard/conversations/${chat.id}`;
+                const active = pathname === href;
+                const title = chat.summary?.trim() || "New chat";
+                return (
+                  <div
+                    key={chat.id}
+                    className={`group flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm transition-colors duration-150 ${
+                      active
+                        ? "bg-zinc-800 text-white"
+                        : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
+                    }`}
+                  >
+                    <Link
+                      href={href as any}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 py-0.5"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                      <span className="truncate">{title}</span>
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={(e) => void handleDeleteChat(e, chat.id)}
+                      aria-label={`Delete ${title}`}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-500 opacity-100 md:opacity-0 md:group-hover:opacity-100 hover:bg-zinc-700/60 hover:text-red-400 transition-colors duration-150"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="border-t border-zinc-800/80 p-3 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-xs font-medium text-white">
+            {initial}
+          </div>
+          <span className="truncate text-sm font-medium text-zinc-200">{displayName}</span>
+        </div>
+        <button
+          type="button"
+          onClick={logout}
+          aria-label="Sign out"
+          title="Sign out"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-red-400 transition-colors duration-150"
+        >
+          <LogOut className="h-4 w-4" />
         </button>
       </div>
     </div>
   );
 
   return (
-    <div className="flex h-dvh bg-ringbg text-zinc-100 overflow-hidden relative font-sans">
-      {/* Sidebar Desktop */}
-      <aside className="hidden md:flex w-64 max-w-[260px] flex-shrink-0 flex-col border-r border-ringborder bg-ringcard">
-        <SidebarContent />
-      </aside>
+    <div className="flex h-dvh bg-[#141416] text-zinc-100 overflow-hidden font-sans">
+      {desktopSidebarOpen && (
+        <aside className="hidden md:flex w-64 shrink-0 flex-col border-r border-zinc-800/80">
+          {renderSidebar(false)}
+        </aside>
+      )}
 
-      {/* Main Content Area */}
-      <main className={`flex-1 min-w-0 relative h-full pb-24 md:pb-0 ${["/dashboard/record", "/dashboard/chat"].includes(pathname) ? "flex flex-col overflow-hidden" : "overflow-y-auto"}`}>
-        {due.length > 0 && <Link href="/dashboard/reminders" role="status" className="block p-3 text-amber-200">Due now · {due.join(", ")}</Link>}
-          {children}
-      </main>
+      {mobileDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex md:hidden">
+          <div
+            onClick={() => setMobileDrawerOpen(false)}
+            className="fixed inset-0 bg-black/60"
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 w-72 max-w-[82vw] h-full border-r border-zinc-800">
+            {renderSidebar(true)}
+          </aside>
+        </div>
+      )}
 
-      {/* Mobile Bottom Nav */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 h-20 bg-ringcard/80 backdrop-blur-xl border-t border-ringborder z-50 px-4 flex items-center justify-between">
-        {mobileNavLinks.map((link) => {
-          const isActive = pathname === link.href;
-          return (
-            <Link 
-              key={link.href} 
-              href={link.href as any}
-              className={`flex flex-col items-center gap-1 transition-all duration-300 ${isActive ? 'text-ringaccent' : 'text-zinc-500'}`}
-            >
-              <div className={`p-2 rounded-xl transition-all duration-300 ${isActive ? 'bg-ringaccent/10 scale-110' : 'hover:bg-white/5'}`}>
-                <link.icon className={`w-5 h-5 ${isActive ? 'animate-pulse' : ''}`} />
-              </div>
-              <span className={`text-[9px] font-bold uppercase tracking-tighter ${isActive ? 'opacity-100' : 'opacity-40'}`}>
-                {link.label}
-              </span>
-            </Link>
-          );
-        })}
-        
-        {/* Mobile More Button */}
-        <button 
-          onClick={() => setIsMobileMenuOpen(true)}
-          className={`flex flex-col items-center gap-1 transition-all duration-300 ${isMobileMenuOpen ? 'text-ringaccent' : 'text-zinc-500'}`}
-        >
-          <div className={`p-2 rounded-xl transition-all duration-300 ${isMobileMenuOpen ? 'bg-ringaccent/10 scale-110' : 'hover:bg-white/5'}`}>
-            <LayoutGrid className="w-5 h-5" />
-          </div>
-          <span className="text-[9px] font-bold uppercase tracking-tighter opacity-40">
-            More
+      <div className="flex min-w-0 flex-1 flex-col h-full">
+        {/* Mobile header bar */}
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-zinc-800/80 bg-[#0f0f10] px-3 md:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileDrawerOpen(true)}
+            aria-label="Open menu"
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-zinc-300 hover:bg-zinc-800 transition-colors duration-150"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          <span className="truncate px-2 text-sm font-medium text-white">
+            {currentPageLabel}
           </span>
-        </button>
+          <button
+            type="button"
+            onClick={startNewChat}
+            aria-label="New chat"
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-zinc-300 hover:bg-zinc-800 transition-colors duration-150"
+          >
+            <SquarePen className="h-5 w-5" />
+          </button>
+        </header>
 
-        {/* Mobile Logout (Alternative: Move to More menu) */}
-        <button 
-          onClick={logout}
-          className="flex flex-col items-center gap-1 text-zinc-500 hover:text-red-400 transition-all duration-300"
-        >
-          <div className="p-2 rounded-xl hover:bg-red-400/10">
-            <LogOut className="w-5 h-5" />
-          </div>
-          <span className="text-[9px] font-bold uppercase tracking-tighter opacity-40">
-            Exit
-          </span>
-        </button>
-      </nav>
-
-      {/* Mobile More Drawer */}
-      <AnimatePresence>
-        {isMobileMenuOpen && (
-          <>
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsMobileMenuOpen(false)}
-              className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[60] md:hidden"
-            />
-            <motion.div 
-              initial={{ y: "100%" }}
-              animate={{ y: 0 }}
-              exit={{ y: "100%" }}
-              transition={{ type: "spring", damping: 25, stiffness: 200 }}
-              className="fixed bottom-0 left-0 right-0 bg-ringcard border-t border-ringborder rounded-t-[32px] p-6 pb-12 z-[70] md:hidden"
+        {/* Desktop sidebar expand control when collapsed */}
+        {!desktopSidebarOpen && (
+          <div className="hidden md:flex items-center gap-2 border-b border-zinc-800/60 px-4 py-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setDesktopSidebarOpen(true)}
+              aria-label="Open sidebar"
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors duration-150"
             >
-              <div className="flex justify-between items-center mb-8">
-                <h2 className="text-xl font-bold text-white tracking-tighter">Explore</h2>
-                <button onClick={() => setIsMobileMenuOpen(false)} className="p-2 bg-white/5 rounded-full text-zinc-400">
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-3 gap-6">
-                {featureLinks.map((link) => (
-                  <Link 
-                    key={link.href} 
-                    href={link.href as any}
-                    onClick={() => setIsMobileMenuOpen(false)}
-                    className="flex flex-col items-center gap-3 group"
-                  >
-                    <div className="w-14 h-14 rounded-2xl bg-white/5 flex items-center justify-center group-hover:bg-ringaccent/10 transition-colors group-active:scale-95 duration-200">
-                      <link.icon className="w-6 h-6 text-zinc-300 group-hover:text-ringaccent transition-colors" />
-                    </div>
-                    <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest text-center">
-                      {link.label}
-                    </span>
-                  </Link>
-                ))}
-                
-                {/* Additional Links in More menu */}
-                <button 
-                  onClick={logout}
-                  className="flex flex-col items-center gap-3 group"
-                >
-                  <div className="w-14 h-14 rounded-2xl bg-red-500/5 flex items-center justify-center group-hover:bg-red-500/10 transition-colors group-active:scale-95 duration-200">
-                    <LogOut className="w-6 h-6 text-red-400" />
-                  </div>
-                  <span className="text-[10px] font-bold text-red-500/60 uppercase tracking-widest text-center">
-                    Logout
-                  </span>
-                </button>
-              </div>
-            </motion.div>
-          </>
+              <PanelLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={startNewChat}
+              aria-label="New chat"
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors duration-150"
+            >
+              <SquarePen className="h-4 w-4" />
+            </button>
+            <span className="text-sm font-medium text-zinc-300">{currentPageLabel}</span>
+          </div>
         )}
-      </AnimatePresence>
 
-      <OnboardingModal 
-        isOpen={showOnboarding} 
+        {due.length > 0 && (
+          <Link
+            href="/dashboard/reminders"
+            role="status"
+            className="block border-b border-amber-500/20 bg-amber-500/10 px-4 py-2 text-xs text-amber-200 shrink-0"
+          >
+            Due now: {due.join(", ")}
+          </Link>
+        )}
+
+        <main
+          className={`flex-1 min-w-0 min-h-0 ${
+            isChatRoute ? "flex flex-col overflow-hidden" : "overflow-y-auto"
+          }`}
+        >
+          {children}
+        </main>
+      </div>
+
+      <OnboardingModal
+        isOpen={showOnboarding}
         onComplete={(name) => {
-          setProfile(prev => prev ? { ...prev, display_name: name, onboarded: true } : { display_name: name, onboarded: true });
+          setProfile({ display_name: name, onboarded: true });
           setShowOnboarding(false);
         }}
       />

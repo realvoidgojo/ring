@@ -87,11 +87,53 @@ export async function listConversations(userId: string): Promise<Conversation[]>
   return apiFetch("/api/conversations", { headers: await getAuthHeaders(), cache: "no-store" });
 }
 
-export async function createConversation(userId: string, transcript: string, tags?: string[]) {
+export async function createConversation(
+  userId: string,
+  transcript: string,
+  tags?: string[],
+  options?: { summary?: string; messages?: unknown[]; extract?: boolean; timezone?: string }
+) {
   return apiFetch("/api/conversations", {
     method: "POST",
     headers: await getAuthHeaders(),
-    body: JSON.stringify({ transcript, tags })
+    body: JSON.stringify({
+      transcript,
+      tags,
+      summary: options?.summary,
+      messages: options?.messages,
+      extract: options?.extract ?? true,
+      timezone: options?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    }),
+  });
+}
+
+export async function updateConversation(
+  conversationId: string,
+  payload: {
+    transcript?: string;
+    summary?: string;
+    messages?: unknown[];
+    tags?: string[];
+    extract?: boolean;
+    timezone?: string;
+  },
+  keepalive = false
+) {
+  return apiFetch(`/api/conversations/${conversationId}`, {
+    method: "PATCH",
+    headers: await getAuthHeaders(),
+    keepalive,
+    body: JSON.stringify({
+      ...payload,
+      timezone: payload.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    }),
+  });
+}
+
+export async function deleteConversation(conversationId: string) {
+  return apiFetch(`/api/conversations/${conversationId}`, {
+    method: "DELETE",
+    headers: await getAuthHeaders(),
   });
 }
 
@@ -251,7 +293,7 @@ export async function postAuthenticated(path: string, payload: unknown) {
   return apiFetch(path, { method: "POST", headers: await getAuthHeaders(), body: JSON.stringify(payload) });
 }
 
-export async function transcribeAudio(blob: Blob, language = "en"): Promise<{ text: string }> {
+export async function transcribeAudio(blob: Blob, language = "en", signal?: AbortSignal): Promise<{ text: string }> {
   const token = await getAuthToken();
   if (!token) {
     if (typeof window !== "undefined") window.location.href = "/login";
@@ -264,12 +306,77 @@ export async function transcribeAudio(blob: Blob, language = "en"): Promise<{ te
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
     body: form,
+    signal,
   });
   if (!res.ok) {
     if (res.status === 401 && typeof window !== "undefined") clearSession();
     throw new Error(`API Error (${res.status})`);
   }
   return res.json();
+}
+
+export async function streamAssistantTurn(
+  payload: { message: string; history: string[]; zone: string },
+  onDelta: (delta: string) => void,
+  signal?: AbortSignal
+): Promise<{ reply: string; pending?: string; action?: string; args?: Record<string, string> }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`${API}/api/assistant/turn/stream`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!res.ok) {
+    if (res.status === 401 && typeof window !== "undefined") clearSession();
+    let detail = "";
+    try {
+      detail = await res.text();
+    } catch {
+      detail = res.statusText;
+    }
+    throw new Error(detail || `API Error (${res.status})`);
+  }
+  if (!res.body) {
+    return postAuthenticated("/api/assistant/turn", payload);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalPayload: any = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let splitAt = buffer.indexOf("\n\n");
+    while (splitAt !== -1) {
+      const rawBlock = buffer.slice(0, splitAt);
+      buffer = buffer.slice(splitAt + 2);
+      splitAt = buffer.indexOf("\n\n");
+      let eventName = "message";
+      let dataStr = "";
+      for (const line of rawBlock.split("\n")) {
+        if (line.startsWith("event:")) eventName = line.slice(6).trim();
+        else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+      }
+      if (!dataStr) continue;
+      const parsed = JSON.parse(dataStr);
+      if (eventName === "delta" && parsed.delta) {
+        onDelta(parsed.delta);
+      } else if (eventName === "error") {
+        throw new Error(parsed.detail || "Assistant unavailable.");
+      } else if (eventName === "done") {
+        finalPayload = parsed;
+      }
+    }
+  }
+
+  if (!finalPayload) {
+    throw new Error("Assistant response ended unexpectedly.");
+  }
+  return finalPayload;
 }
 
 export async function disconnectGoogle(userId: string) {

@@ -114,11 +114,25 @@ async def process_conversation(
     }
 
 
+def summarize_transcript(transcript: str, summary: str | None = None) -> str:
+    if summary and summary.strip():
+        return summary.strip()[:100]
+    for line in transcript.splitlines():
+        clean = line.strip()
+        if clean.startswith("You:"):
+            first_user = clean[4:].strip()
+            if first_user:
+                return first_user[:80]
+    return transcript.strip()[:80] or "New chat"
+
+
 async def create_conversation(
     user_id: uuid.UUID,
     transcript: str,
     duration_seconds: int | None,
     tags: list[str] | None,
+    summary: str | None = None,
+    messages: list[dict] | None = None,
 ) -> dict:
     conversation_data = {
         "id": str(uuid.uuid4()),
@@ -126,7 +140,9 @@ async def create_conversation(
         "transcript": transcript,
         "duration_seconds": duration_seconds,
         "tags": tags,
-        "summary": transcript.strip()[:100],
+        "summary": summarize_transcript(transcript, summary),
     }
+    if messages is not None:
+        conversation_data["messages"] = messages
     res = DB.upsert("conversations", conversation_data)
     return res.data[0]

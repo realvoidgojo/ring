@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -10,9 +11,22 @@ from app.schemas.common import ORMModel
 
 class ConversationCreate(BaseModel):
     transcript: str = Field(min_length=1, max_length=40000)
+    summary: str | None = Field(default=None, max_length=160)
+    messages: list[dict[str, Any]] | None = None
     duration_seconds: int | None = None
     tags: list[str] | None = None
     timezone: str | None = None
+    extract: bool = True
+
+
+class ConversationUpdate(BaseModel):
+    transcript: str | None = Field(default=None, min_length=1, max_length=40000)
+    summary: str | None = Field(default=None, max_length=160)
+    messages: list[dict[str, Any]] | None = None
+    duration_seconds: int | None = None
+    tags: list[str] | None = None
+    timezone: str | None = None
+    extract: bool = False
 
 
 class ConversationResponse(ORMModel):
@@ -20,8 +34,10 @@ class ConversationResponse(ORMModel):
     user_id: uuid.UUID
     transcript: str
     summary: str | None
+    messages: list[dict[str, Any]] | None = None
     duration_seconds: int | None
     created_at: datetime
+    updated_at: datetime | None = None
     tags: list[str] | None
 
 

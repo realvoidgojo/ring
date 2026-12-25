@@ -14,7 +14,7 @@ from app.core.config import settings
 
 _TABLE_COLUMNS: dict[str, set[str]] = {
     "users": {"id", "google_sub", "email", "display_name", "avatar_url", "onboarded", "created_at", "updated_at"},
-    "conversations": {"id", "user_id", "transcript", "summary", "duration_seconds", "tags", "created_at"},
+    "conversations": {"id", "user_id", "transcript", "summary", "messages", "duration_seconds", "tags", "created_at", "updated_at"},
     "tasks": {"id", "user_id", "title", "description", "due_date", "priority", "status", "source_conversation_id", "created_at"},
     "reminders": {"id", "user_id", "title", "body", "remind_at", "status", "source_conversation_id", "created_at"},
     "briefings": {"id", "user_id", "event_id", "brief_text", "attendees", "created_at"},
@@ -36,7 +36,7 @@ _CONFLICT_KEYS: dict[str, tuple[str, ...]] = {
     "memory_vectors": ("user_id", "kind", "id"),
 }
 
-_JSONB_COLUMNS = {"attendees", "payload", "profile"}
+_JSONB_COLUMNS = {"attendees", "messages", "payload", "profile"}
 _VECTOR_COLUMNS = {"embedding"}
 
 

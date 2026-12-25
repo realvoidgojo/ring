@@ -1,5 +1,5 @@
-import { Assistant } from "@/components/Assistant";
+import { redirect } from "next/navigation";
 
 export default function RecordPage() {
-  return <Assistant />;
+  redirect("/dashboard");
 }

@@ -27,14 +27,12 @@ export default function LoginPage() {
         <div></div>
 
         <div className="space-y-6">
-          <div className="relative group">
-            <h1 className="text-6xl font-black tracking-tighter md:text-9xl bg-gradient-to-b from-white via-white to-white/20 bg-clip-text text-transparent animate-heading-glow">
-              Ring AI
-            </h1>
-          </div>
+          <h1 className="text-5xl font-semibold tracking-tight md:text-7xl text-white">
+            Ring
+          </h1>
 
-          <p className="text-lg md:text-2xl text-zinc-400 font-medium leading-relaxed max-w-md mx-auto scale-in">
-            Turn conversations into notes, tasks and reminders.
+          <p className="text-base md:text-xl text-zinc-400 leading-relaxed max-w-md mx-auto">
+            Turn conversations into tasks, reminders, and memory.
           </p>
         </div>
 
@@ -52,12 +50,10 @@ export default function LoginPage() {
         </div>
       </div>
 
-      {/* Footer / Legal Links */}
-      <div className="absolute bottom-10 left-0 right-0 z-10 flex flex-col items-center gap-4 pointer-events-none">
-        <div className="flex items-center gap-6 text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-600 pointer-events-auto">
-          <Link href="/privacy" className="hover:text-zinc-400 transition-colors">Privacy Policy</Link>
-          <div className="w-1 h-1 rounded-full bg-zinc-800" />
-          <Link href="/terms" className="hover:text-zinc-400 transition-colors">Terms of Service</Link>
+      <div className="absolute bottom-8 left-0 right-0 z-10 flex justify-center pointer-events-none">
+        <div className="flex items-center gap-6 text-xs text-zinc-500 pointer-events-auto">
+          <Link href="/privacy" className="hover:text-zinc-300 transition-colors duration-150">Privacy Policy</Link>
+          <Link href="/terms" className="hover:text-zinc-300 transition-colors duration-150">Terms of Service</Link>
         </div>
       </div>
     </div>

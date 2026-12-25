@@ -179,7 +179,8 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
           setPhase("saving");
           try {
             const saved = await createConversation(user, transcript.current, ["vapi"]);
-            setStatus(saved.ai_error_type ? "Saved with partial AI processing." : "Call saved to Conversations.");
+            window.dispatchEvent(new CustomEvent("ring:conversations-updated"));
+            setStatus(saved.ai_error_type ? "Saved with partial AI processing." : "Call saved to Chats.");
           } catch {
             setError("The call transcript could not be saved.");
           }
@@ -208,18 +209,18 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <span className={`h-2.5 w-2.5 rounded-full ${phase === "active" ? "bg-ringaccent animate-pulse" : "bg-zinc-600"}`} />
-            <h2 className="text-lg font-semibold text-white">Vapi call</h2>
+            {phase === "active" && <span className="h-2 w-2 rounded-full bg-ringaccent" />}
+            <h2 className="text-base font-semibold text-white">Vapi call</h2>
           </div>
           <p className="text-xs text-zinc-400">
-            Uses Vapi credits. Calls save automatically. Review actions here before they run.
+            Live call via Vapi. Calls save automatically.
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => setShowConfig((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 transition-colors"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 transition-colors duration-150"
         >
           <Settings2 className="h-3.5 w-3.5" />
           {configured ? "Vapi keys" : "Configure Vapi"}
@@ -336,7 +337,7 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
           type="button"
           disabled={phase === "starting" || phase === "saving" || !configured || (phase === "idle" && !!proposal)}
           onClick={() => (phase === "active" ? client.current?.stop() : call())}
-          className={`inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition-all disabled:opacity-50 ${
+          className={`inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition-colors duration-150 disabled:opacity-50 ${
             phase === "active"
               ? "bg-red-500 text-white hover:bg-red-400"
               : "bg-ringaccent text-black hover:opacity-90"

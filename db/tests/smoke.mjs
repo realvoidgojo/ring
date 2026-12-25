@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
 
 const pg = new PGlite({ extensions: { vector } });
-await pg.exec(readFileSync("backend/migrations/001_initial.sql", "utf8"));
+for (const file of readdirSync("backend/migrations").filter((f) => f.endsWith(".sql")).sort()) {
+  await pg.exec(readFileSync(`backend/migrations/${file}`, "utf8"));
+}
 
 const userA = "00000000-0000-4000-8000-000000000001";
 const userB = "00000000-0000-4000-8000-000000000002";

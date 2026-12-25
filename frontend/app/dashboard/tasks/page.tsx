@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import { TaskKanban } from "@/components/TaskKanban";
 import { listTasks } from "@/lib/api";
-import { isDemoUser, getRealUserId, MOCK_USER_ID } from "@/lib/user";
+import { getRealUserId, isDemoUser, MOCK_USER_ID } from "@/lib/user";
 import { MOCK_TASKS } from "@/lib/demoData";
-import { Task } from "@/lib/types";
+import type { Task } from "@/lib/types";
 
 export default function TasksPage() {
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -20,7 +20,7 @@ export default function TasksPage() {
       }
 
       try {
-        const userId = await getRealUserId() || MOCK_USER_ID;
+        const userId = (await getRealUserId()) || MOCK_USER_ID;
         const data = await listTasks(userId);
         setTasks(data);
       } catch (err) {
@@ -29,19 +29,16 @@ export default function TasksPage() {
         setLoading(false);
       }
     }
-    load();
+    void load();
   }, []);
 
   if (loading) {
-    return <div className="p-8 text-zinc-500">Loading tasks...</div>;
+    return <div className="p-6 text-sm text-zinc-400">Loading tasks…</div>;
   }
+
   return (
-    <div className="p-4 md:p-8 space-y-8 font-sans">
-      <div className="space-y-2">
-        <h1 className="text-3xl font-bold tracking-tight text-zinc-100">Workflow</h1>
-        <p className="text-zinc-400">Manage tasks and action items extracted from your conversations.</p>
-      </div>
-      
+    <div className="mx-auto max-w-5xl p-4 md:p-8 space-y-6 font-sans">
+      <h1 className="text-2xl font-semibold tracking-tight text-white">Tasks</h1>
       <TaskKanban initialTasks={tasks} />
     </div>
   );

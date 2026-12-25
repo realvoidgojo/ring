@@ -10,6 +10,7 @@ from email.message import EmailMessage
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 from googleapiclient.http import MediaIoBaseUpload
 from pydantic import BaseModel, Field, ValidationError
 
@@ -97,13 +98,10 @@ def validate_plan(plan, history):
     return None
 
 
-@router.post("/turn")
-async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
-    if not settings.groq_api_key:
-        raise HTTPException(503, "Set GROQ_API_KEY to enable assistant conversations")
-    prompt = (
-        "You are Ring, a friendly voice assistant. Speak naturally in the user's language. "
-        "Respond as JSON {reply:string, action:string, args:object}. Keep replies brief. "
+def _assistant_system_prompt(schema_hint: str) -> str:
+    return (
+        "You are Ring, a helpful personal assistant. Speak naturally in the user's language. "
+        f"Respond as JSON {schema_hint}. Keep replies clear and concise. "
         "Chat normally with action empty. If details are missing, ask one short question "
         "with action empty. Ask for only ONE missing field per turn. "
         "For example, 'Draft an email' should prompt only 'What is the recipient’s email address?' "
@@ -116,6 +114,73 @@ async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
         + " UTC now "
         + datetime.now(timezone.utc).isoformat()
     )
+
+
+def _extract_reply_delta(buf: str, state: dict) -> str:
+    """Incrementally decode JSON string value of `"reply"` once `"action"` is confirmed empty."""
+    if state["reply_done"]:
+        return ""
+    if not state["action_checked"]:
+        m_action = re.search(r'"action"\s*:\s*"((?:\\.|[^"\\])*)"', buf)
+        if not m_action:
+            return ""
+        state["action_checked"] = True
+        state["allow_stream"] = m_action.group(1) == ""
+    if not state["allow_stream"]:
+        return ""
+    if state["pos"] < 0:
+        m_reply = re.search(r'"reply"\s*:\s*"', buf)
+        if not m_reply:
+            return ""
+        state["pos"] = m_reply.end()
+
+    out: list[str] = []
+    i = state["pos"]
+    n = len(buf)
+    escapes = {
+        '"': '"',
+        "\\": "\\",
+        "/": "/",
+        "b": "\b",
+        "f": "\f",
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+    }
+    while i < n:
+        ch = buf[i]
+        if ch == '"':
+            state["reply_done"] = True
+            i += 1
+            break
+        if ch == "\\":
+            if i + 1 >= n:
+                break
+            nxt = buf[i + 1]
+            if nxt == "u":
+                if i + 6 > n:
+                    break
+                hex_part = buf[i + 2 : i + 6]
+                try:
+                    out.append(chr(int(hex_part, 16)))
+                except ValueError:
+                    out.append(buf[i : i + 6])
+                i += 6
+                continue
+            out.append(escapes.get(nxt, nxt))
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    state["pos"] = i
+    return "".join(out)
+
+
+@router.post("/turn")
+async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
+    if not settings.groq_api_key:
+        raise HTTPException(503, "Set GROQ_API_KEY to enable assistant conversations")
+    prompt = _assistant_system_prompt("{reply:string, action:string, args:object}")
     history = [line[:1200] for line in body.history] + [body.message]
     try:
         response = await _get_client().chat.completions.create(
@@ -143,6 +208,67 @@ async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
         logger.exception("Assistant turn failed")
         raise HTTPException(503, "Assistant unavailable. Try again later.")
     return propose(user_id, plan)
+
+
+@router.post("/turn/stream")
+async def turn_stream(body: Turn, user_id: UUID = Depends(get_current_user_id)):
+    if not settings.groq_api_key:
+        raise HTTPException(503, "Set GROQ_API_KEY to enable assistant conversations")
+    prompt = _assistant_system_prompt(
+        '{"action":string,"args":object,"reply":string} (always output "action" first)'
+    )
+    history = [line[:1200] for line in body.history] + [body.message]
+
+    def sse(event: str, payload: dict) -> str:
+        return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
+
+    async def event_stream():
+        buf = ""
+        state = {"action_checked": False, "allow_stream": False, "pos": -1, "reply_done": False}
+        try:
+            stream = await _get_client().chat.completions.create(
+                model=settings.reasoning_llm_model,
+                temperature=0.2,
+                max_tokens=2048,
+                stream=True,
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": prompt},
+                    {
+                        "role": "user",
+                        "content": json.dumps({"timezone": body.zone, "dialogue": history}),
+                    },
+                ],
+            )
+            async for chunk in stream:
+                piece = chunk.choices[0].delta.content if chunk.choices else None
+                if not piece:
+                    continue
+                buf += piece
+                delta = _extract_reply_delta(buf, state)
+                if delta:
+                    yield sse("delta", {"delta": delta})
+
+            plan = Plan.model_validate_json(buf)
+            if not plan.action:
+                yield sse("done", {"reply": plan.reply})
+                return
+            question = validate_plan(plan, history)
+            if question:
+                yield sse("done", {"reply": question})
+                return
+            yield sse("done", propose(user_id, plan))
+        except (ValueError, ValidationError):
+            yield sse("error", {"detail": "Please rephrase that request"})
+        except Exception:
+            logger.exception("Streaming assistant turn failed")
+            yield sse("error", {"detail": "Assistant unavailable. Try again later."})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 def propose(user_id: UUID, plan: Plan):

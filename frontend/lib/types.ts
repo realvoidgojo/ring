@@ -1,9 +1,17 @@
+export type ConversationMessage = {
+  who: string;
+  text?: string;
+  result?: { action: string; data: any };
+};
+
 export type Conversation = {
   id: string;
   user_id: string;
   transcript: string;
   summary?: string;
+  messages?: ConversationMessage[];
   created_at: string;
+  updated_at?: string;
   duration_seconds?: number;
   tags?: string[];
 };
