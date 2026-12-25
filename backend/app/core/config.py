@@ -19,9 +19,6 @@ class Settings(BaseSettings):
 
     gemini_api_key: str | None = None
     groq_api_key: str | None = None
-    notion_client_id: str | None = None
-    notion_client_secret: str | None = None
-    notion_redirect_uri: str = "http://localhost:3000/connect/notion"
 
     google_client_id: str | None = None
     google_client_secret: str | None = None

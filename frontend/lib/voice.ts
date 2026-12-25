@@ -31,7 +31,7 @@ export type ToolFields = Record<string, string[]>;
 export function callOptions(fields: ToolFields, zone: string) {
   const prompt = [
     "You are Ring. Talk naturally in the caller's language. Ask one short question at a time.",
-    "Use your Ring functions for Gmail, Calendar, Drive, Notion and saved memories. Never say you lack access before trying.",
+    "Use your Ring functions for Gmail, Calendar, Drive and saved memories. Never say you lack access before trying.",
     "Use mail_list for recent emails, calendar_list for upcoming events, calendar_create to schedule.",
     "Ask for missing details and never invent identifiers, times or recipients.",
     "Request one function at a time. The browser requires review for every action.",

@@ -1,6 +1,6 @@
 # Ring
 
-Ring turns a conversation into tasks, reminders and searchable memories. A signed-in user can also review a proposed action before Ring uses a connected Google or Notion account.
+Ring turns a conversation into tasks, reminders and searchable memories. A signed-in user can also review a proposed action before Ring uses a connected Google Workspace account.
 
 ## Portfolio demo
 
@@ -25,7 +25,7 @@ Open [the demo](http://localhost:3000/demo). The dashboard also shows sample rec
 | Prisma Postgres + pgvector | Application data, OAuth tokens, short-lived proposals and 768-d vector search (no inactivity pausing) |
 | Groq | Dialogue, action planning and structured extraction |
 | Gemini | 768-dimensional embeddings |
-| Optional providers | Google Workspace, Notion, Vapi and Brevo |
+| Optional providers | Google Workspace, Vapi and Brevo |
 
 The application runs without Supabase, Redis, Qdrant, SQLAlchemy, Alembic or a separate worker. The dashboard checks for due reminders every minute while visible. Closing it stops notifications. Briefs are available on demand.
 
@@ -58,7 +58,7 @@ GET `/health` checks process liveness only. See [local API docs](http://localhos
 
 Google account creation requests identity only (`openid`, `email`, `profile`). **My Apps → Connect Google** opens a separate Workspace consent flow. Enable Drive, Gmail and Calendar APIs in Google Cloud Console and register `http://localhost:3000/connect/google` (and the production URL). The API uses PKCE and single-use state bound to the signed-in user. Connection settings gate individual services; Disconnect removes the local token. External OAuth apps in Testing mode normally receive [seven-day refresh tokens](https://developers.google.com/identity/protocols/oauth2) for Workspace scopes.
 
-For Notion, register `http://localhost:3000/connect/notion` and its production equivalent, and configure `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET` and `NOTION_REDIRECT_URI`. `BREVO_API_KEY` and `BREVO_SENDER` are optional for on-demand email briefs.
+`BREVO_API_KEY` and `BREVO_SENDER` are optional for on-demand email briefs.
 
 | Assistant target | Supported operations |
 | --- | --- |
@@ -66,7 +66,6 @@ For Notion, register `http://localhost:3000/connect/notion` and its production e
 | Drive | Search by name, read text or Google Docs, create a text file, rename, move to trash |
 | Gmail | Search, read, send, move to trash, list/read/create/replace/delete drafts |
 | Primary calendar | List upcoming events, create, rename, delete |
-| Notion | Search pages, read, create under a parent, rename, append, archive |
 
 Use **Talk to Ring**. Ask for a search first, then copy the returned ID into the follow-up request. A missing recipient, ID or other required field prompts a question. The model proposes a single operation. Review every field before confirming, especially recipients and deletions. Confirm and Cancel consume the server-side proposal once (10-minute expiry).
 

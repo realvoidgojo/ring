@@ -434,12 +434,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
       }
       add("Ring", choice === "cancel" ? "Cancelled." : "Completed.");
       if (data.result !== undefined && data.result !== null) {
-        const source =
-          executedAction === "memory_search"
-            ? "Memory"
-            : executedAction.startsWith("notion_")
-              ? "Notion"
-              : "Google";
+        const source = executedAction === "memory_search" ? "Memory" : "Google";
         add(source, undefined, { action: executedAction, data: data.result });
       }
     } catch (err: any) {

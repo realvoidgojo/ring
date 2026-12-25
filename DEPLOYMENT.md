@@ -98,7 +98,7 @@ The source upload uses backend/.gcloudignore and backend/.dockerignore. Keep cre
 
 ```powershell
 Set-Location C:\Users\Dirha\Desktop\ring
-$Config = "FRONTEND_ORIGIN=$Site,GOOGLE_LOGIN_REDIRECT_URI=$Site/auth/callback,GOOGLE_REDIRECT_URI=$Site/connect/google,NOTION_REDIRECT_URI=$Site/connect/notion"
+$Config = "FRONTEND_ORIGIN=$Site,GOOGLE_LOGIN_REDIRECT_URI=$Site/auth/callback,GOOGLE_REDIRECT_URI=$Site/connect/google"
 $Bindings = "DATABASE_URL=ring-database-url:latest,AUTH_SECRET=ring-auth-secret:latest,GROQ_API_KEY=ring-groq:latest,GEMINI_API_KEY=ring-gemini:latest,GOOGLE_CLIENT_ID=ring-google-client-id:latest,GOOGLE_CLIENT_SECRET=ring-google-client-secret:latest"
 gcloud run deploy ring-api --source backend --project $Project --region $Region --service-account $Runtime --allow-unauthenticated --min-instances 0 --max-instances 1 --cpu 1 --memory 512Mi --concurrency 10 --timeout 120 --cpu-throttling --set-env-vars $Config --set-secrets $Bindings
 if ($LASTEXITCODE -ne 0) { throw "Deployment failed" }
@@ -118,7 +118,7 @@ In Vercel → Project → Settings → [Environment Variables](https://vercel.co
 3. In My Apps connect Google. Search for a test file, preview a draft and cancel before testing real writes. Check that disconnecting prevents access.
 4. If Google reports redirect_uri_mismatch, compare the exact production domain and callback paths in steps 4 and 6. For browser CORS errors compare FRONTEND_ORIGIN with the address bar. A failed database query can coexist with a healthy /health endpoint.
 
-Optional after the first successful deployment: Vapi uses NEXT_PUBLIC_VAPI_PUBLIC_KEY and NEXT_PUBLIC_VAPI_ASSISTANT_ID on Vercel. Notion needs backend NOTION_CLIENT_ID and NOTION_CLIENT_SECRET plus the frontend /connect/notion callback. Brevo needs BREVO_API_KEY and BREVO_SENDER. Leave unused integrations unset.
+Optional after the first successful deployment: Vapi uses NEXT_PUBLIC_VAPI_PUBLIC_KEY and NEXT_PUBLIC_VAPI_ASSISTANT_ID on Vercel. Brevo needs BREVO_API_KEY and BREVO_SENDER. Leave unused integrations unset.
 
 [Prisma](https://www.prisma.io/postgres/free-postgresql-hosting) advertises no database wake-up delay for idle databases. [Cloud Run](https://cloud.google.com/run/pricing) with zero minimum instances can start cold and usage beyond free allowances can cost money. The static /demo avoids both dependencies.
 
@@ -145,7 +145,6 @@ Two workflows are included in `.github/workflows/`:
 | `NEXT_PUBLIC_API_BASE_URL` | `https://ring-api-xxxx.a.run.app` | Frontend build |
 | `NEXT_PUBLIC_VAPI_PUBLIC_KEY` | *(optional)* | Frontend build |
 | `NEXT_PUBLIC_VAPI_ASSISTANT_ID` | *(optional)* | Frontend build |
-| `NEXT_PUBLIC_NOTION_PARENT_PAGE_ID` | *(optional)* | Frontend build |
 
 ### Required GitHub Repository Secrets (`Settings → Secrets and variables → Actions → Secrets`)
 

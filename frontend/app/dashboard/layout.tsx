@@ -3,7 +3,7 @@
 import { ReactNode, useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { MessageSquare, Mic, RotateCcw, Box, CheckSquare, Brain, LogOut, Menu, X, Bell, Calendar, FileText, LayoutGrid, MoreHorizontal } from "lucide-react";
+import { MessageSquare, Mic, RotateCcw, Box, CheckSquare, Brain, LogOut, Menu, X, Bell, Calendar, LayoutGrid, MoreHorizontal } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { getRealUserId, MOCK_USER_ID } from "@/lib/user";
 import { clearSession } from "@/lib/auth";
@@ -80,7 +80,6 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
     { href: "/dashboard/tasks", icon: CheckSquare, label: "Tasks" },
     { href: "/dashboard/reminders", icon: Bell, label: "Reminders" },
     { href: "/dashboard/memory", icon: Brain, label: "Memories" },
-    { href: "/dashboard/notes", icon: FileText, label: "Notes" },
     { href: "/dashboard/calendar", icon: Calendar, label: "Calendar" },
   ];
 

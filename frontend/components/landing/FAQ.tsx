@@ -7,7 +7,7 @@ import { ChevronDown, Plus } from "lucide-react";
 const faqs = [
   { q: "Can I try Ring without signing in?", a: "Yes. The guided demo uses scripted replies and keeps the sample draft in this tab. It sends no email." },
   { q: "Does voice work offline?", a: "Browser speech recognition may use an online service. Live AI replies and connected apps need internet access." },
-  { q: "Which apps can I connect?", a: "After signing in, connect Google Calendar, Drive, Gmail or Notion in My Apps. Review proposed actions before confirming them." },
+  { q: "Which apps can I connect?", a: "After signing in, connect Google Calendar, Drive or Gmail in My Apps. Review proposed actions before confirming them." },
   { q: "What happens to my conversations?", a: "You can save browser conversations to your account. Vapi calls save automatically when they end. Ring uses AI providers to extract tasks and memories." },
   { q: "Do I need Vapi credits?", a: "Browser voice and typing work without Vapi. Optional Vapi calls use credits." },
 ];

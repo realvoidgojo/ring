@@ -17,7 +17,6 @@ from app.api.deps import get_current_user_id
 from app.core.config import settings
 from app.services.google_service import GoogleService
 from app.services.llm_service import _get_client
-from app.services.notion_service import NotionService
 from app.services.embeddings import embed_text
 from app.services.vector_store import search_user_context
 from app.services.pending import reserve, consume
@@ -26,12 +25,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/assistant")
 FIELDS = {
     "memory_search": ["query"],
-    "notion_search": ["query"],
-    "notion_read": ["id"],
-    "notion_archive": ["id"],
-    "notion_create": ["id", "name", "body"],
-    "notion_rename": ["id", "name"],
-    "notion_append": ["id", "body"],
     "drive_search": ["query"],
     "drive_read": ["id"],
     "drive_create": ["name", "body"],
@@ -117,7 +110,7 @@ async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
         "Collect recipient first, then subject, then body. Keep all details already given. "
         "Never invent IDs, recipients, dates, content or results. "
         "Only propose an operation requested by the user. Never claim success. "
-        "Use RFC3339 times with UTC offsets. Drive creates plain text files. For notion_create, id is the parent page ID. "
+        "Use RFC3339 times with UTC offsets. Drive creates plain text files. "
         "For questions about prior conversations use memory_search. To locate an ID, propose a search or list. Allowed actions and string arguments: "
         + json.dumps(FIELDS)
         + " UTC now "
@@ -218,34 +211,6 @@ def execute(service, action, args):
     key = args.get("id")
     if action == "memory_search":
         return search_user_context(service.user_id, embed_text(args["query"]), limit=5)
-    if action.startswith("notion_"):
-        notion = NotionService(user_id=str(service.user_id))
-        if action == "notion_search":
-            return [
-                {
-                    "id": p["id"],
-                    "url": p.get("url"),
-                    "title": "".join(
-                        t.get("plain_text", "")
-                        for t in p.get("properties", {})
-                        .get("title", {})
-                        .get("title", [])
-                    ),
-                }
-                for p in notion.search_pages(args["query"])[:10]
-            ]
-        if action == "notion_read":
-            return notion.extract_text_from_blocks(notion.get_blocks(key))[:10000]
-        if action == "notion_create":
-            page = notion.create_page(key, args["name"], args["body"])
-            return {"id": page["id"], "url": page.get("url")}
-        if action == "notion_append":
-            notion.append_blocks(key, args["body"])
-        elif action == "notion_rename":
-            notion.update_page(key, args["name"])
-        elif action == "notion_archive":
-            notion.delete_page(key)
-        return {"id": key}
     if action.startswith("drive_"):
         api = service.get_drive_service()
         if not api:

@@ -19,7 +19,6 @@ const DESTRUCTIVE_ACTIONS = new Set([
   "draft_delete",
   "drive_trash",
   "calendar_delete",
-  "notion_archive",
 ]);
 
 function headerVal(headers: Array<{ name: string; value: string }> | undefined, key: string): string {
@@ -215,53 +214,6 @@ export function ToolResultCard({
           <div className="border-t border-zinc-800 pt-2.5 text-sm text-zinc-200 whitespace-pre-wrap break-words">
             {data?.text || "(Binary or non-text file)"}
           </div>
-        </div>
-      );
-    }
-
-    if (action === "notion_search" && Array.isArray(data)) {
-      if (data.length === 0) return <p className="text-xs text-zinc-400">No Notion pages found.</p>;
-      return (
-        <div className="divide-y divide-zinc-800">
-          {data.map((p: any) => (
-            <div
-              key={p.id}
-              className="flex items-center justify-between gap-3 py-4"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <FileText className="h-4 w-4 text-ringaccent shrink-0" />
-                <span className="font-medium text-sm text-white truncate">{p.title || "Untitled"}</span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {p.url && (
-                  <a
-                    href={p.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:border-ringaccent"
-                  >
-                    Open <ExternalLink className="h-3 w-3" />
-                  </a>
-                )}
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => onFollowUp(`Read Notion page ${p.id}`)}
-                  className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent"
-                >
-                  Read
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      );
-    }
-
-    if (action === "notion_read" && typeof data === "string") {
-      return (
-        <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 text-sm text-zinc-200 whitespace-pre-wrap break-words">
-          {data || "(Empty Notion page)"}
         </div>
       );
     }

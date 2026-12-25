@@ -75,17 +75,6 @@ create table if not exists google_tokens (
   created_at timestamptz not null default now()
 );
 
-create table if not exists notion_tokens (
-  user_id uuid primary key references users(id) on delete cascade,
-  access_token text,
-  workspace_id text,
-  workspace_name text,
-  workspace_icon text,
-  bot_id text,
-  owner jsonb,
-  duplicated_template_id text
-);
-
 create table if not exists pending_requests (
   id uuid primary key default gen_random_uuid(),
   user_id uuid references users(id) on delete cascade,

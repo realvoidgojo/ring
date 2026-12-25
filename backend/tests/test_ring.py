@@ -250,11 +250,6 @@ def test_google_dispatch(action, fields):
             assistant.execute(GoogleService(uid), action, {"query": "meeting"})
             search.assert_called_once_with(uid, [1], limit=5)
         return
-    if action.startswith("notion_"):
-        with patch.object(assistant, "NotionService") as notion:
-            assistant.execute(MagicMock(), action, {k: "example" for k in fields})
-            assert notion.return_value.method_calls
-        return
     service = MagicMock()
     result = assistant.execute(service, action, {k: "example" for k in fields})
     assert result is not None

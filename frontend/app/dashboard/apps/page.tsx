@@ -2,13 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { Calendar, Mail, Folder, Check } from "lucide-react";
-import { getGoogleAuthUrl, getGoogleStatus, updateGoogleSettings, disconnectGoogle, getNotionStatus, getNotionAuthUrl, disconnectNotion } from "@/lib/api";
+import { getGoogleAuthUrl, getGoogleStatus, updateGoogleSettings, disconnectGoogle } from "@/lib/api";
 import { isDemoUser, getRealUserId, MOCK_USER_ID } from "@/lib/user";
 
 
 export default function AppsPage() {
   const [status, setStatus] = useState<any>(null);
-  const [notionStatus, setNotionStatus] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -20,12 +19,8 @@ export default function AppsPage() {
       }
       try {
         const userId = await getRealUserId() || MOCK_USER_ID;
-        
         const data = await getGoogleStatus(userId);
         setStatus(data);
-
-        const notionData = await getNotionStatus(userId);
-        setNotionStatus(notionData);
       } catch (err) {
         console.error(err);
       } finally {
@@ -54,28 +49,6 @@ export default function AppsPage() {
     const userId = await getRealUserId() || MOCK_USER_ID;
     await disconnectGoogle(userId);
     setStatus({ connected: false });
-  };
-
-  const handleConnectNotion = async () => {
-    if (await isDemoUser()) {
-      alert("Please sign in to link your Notion workspace.");
-      return;
-    }
-    try {
-      const userId = await getRealUserId() || MOCK_USER_ID;
-      const data = await getNotionAuthUrl(userId);
-      if (data.url) window.location.href = data.url;
-    } catch (err) {
-      console.error("Failed to link Notion:", err);
-      alert("Failed to initiate Notion connection. Ensure environment variables are set.");
-    }
-  };
-
-  const onDisconnectNotion = async () => {
-    if (!confirm("Are you sure you want to disconnect Notion?")) return;
-    const userId = await getRealUserId() || MOCK_USER_ID;
-    await disconnectNotion(userId);
-    setNotionStatus({ connected: false });
   };
 
   const toggleSetting = async (key: string) => {
@@ -176,54 +149,6 @@ export default function AppsPage() {
             ))}
           </div>
         )}
-      </div>
-
-      {/* Notion Connection Card */}
-      <div className="bg-ringcard border border-ringborder/50 rounded-2xl p-8 overflow-hidden relative group">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-purple-500/5 blur-3xl -mr-32 -mt-32 pointer-events-none" />
-        
-        <div className="flex flex-col md:flex-row gap-8 items-center justify-between relative">
-          <div className="space-y-4 max-w-lg">
-            <div className="flex items-center gap-3">
-              <div className="p-3 bg-zinc-900 rounded-2xl border border-white/5">
-                <svg viewBox="0 0 24 24" className="w-6 h-6 fill-white">
-                  <path d="M4.459 4.208c.746.606 1.026.56 2.428.467l13.015-1.028v.56l-2.896 2.709-.046 12.33 2.942 2.522v.56L6.512 23.816v-.56l2.755-2.615.093-12.049-2.382-1.821-2.521 1.074v-.56zm10.74 15.672L8.528 7.375v10.308l2.615 2.195zM16.596 6.3l-2.054-1.821h-.98l-5.648 10.88v-8.21l1.54-1.214V5.375l-4.575 1.588v.56l1.634 1.307.046 11.862-1.728 1.448v.56l4.996-1.027v-.56l-1.587-1.448 6.583-12.607v10.07l-2.288 1.915v.56l5.23-1.074v-.56l-1.96-1.728-.046-10.45 2.24-1.96v-.56h-1.634z"/>
-                </svg>
-              </div>
-              <div>
-                <h2 className="text-xl font-bold text-zinc-100">Notion Workspace</h2>
-                <p className="text-xs font-bold text-purple-400">
-                  {notionStatus?.connected ? "Connected" : "Not Linked"}
-                </p>
-              </div>
-            </div>
-            <p className="text-sm text-zinc-400 leading-relaxed">
-              Choose which pages Ring can read and edit.
-            </p>
-          </div>
-
-          {!notionStatus?.connected ? (
-            <button 
-              onClick={handleConnectNotion}
-              className="px-8 py-3 bg-purple-500/20 text-purple-300 border border-purple-500/30 font-bold rounded-2xl hover:bg-purple-500/30 transition-all active:scale-95 whitespace-nowrap"
-            >
-              Connect Notion
-            </button>
-          ) : (
-            <div className="flex flex-col gap-3 items-end">
-              <div className="flex items-center gap-2 px-6 py-3 bg-purple-500/10 text-purple-400 rounded-2xl border border-purple-500/20">
-                <Check className="w-5 h-5" />
-                <span className="font-bold">Active</span>
-              </div>
-              <button 
-                onClick={onDisconnectNotion}
-                className="text-xs font-bold text-zinc-400 hover:text-red-400 transition-colors  text-center pr-2"
-              >
-                Disconnect
-              </button>
-            </div>
-          )}
-        </div>
       </div>
 
     </div>

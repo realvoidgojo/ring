@@ -16,7 +16,7 @@ export default function Connect() {
     const state = query.get("state");
     const code = query.get("code");
     history.replaceState(null, "", location.pathname);
-    if (!code || !state || !["google", "notion"].includes(params.provider)) {
+    if (!code || !state || params.provider !== "google") {
       setFailed(true);
       return;
     }

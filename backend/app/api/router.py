@@ -11,8 +11,6 @@ from app.api.routes import (
     google_auth,
     google_tasks,
     memory,
-    notes,
-    notion_auth,
     reminders,
     tasks,
 )
@@ -30,7 +28,5 @@ api_router.include_router(google_auth.router, tags=["google-auth"])
 api_router.include_router(google_tasks.router, tags=["google-tasks"])
 api_router.include_router(calendar.router, tags=["calendar"])
 api_router.include_router(auth.router, tags=["auth"])
-api_router.include_router(notes.router, tags=["notes"])
-api_router.include_router(notion_auth.router, tags=["notion-auth"])
 api_router.include_router(brief.router, tags=["brief"])
 api_router.include_router(assistant.router, tags=["assistant"])

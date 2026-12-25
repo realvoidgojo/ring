@@ -279,64 +279,6 @@ export async function disconnectGoogle(userId: string) {
   });
 }
 
-// Notes (Notion)
-export async function listNotes(userId: string, query: string = "") {
-  return apiFetch(`/api/notes?query=${encodeURIComponent(query)}`, { headers: await getAuthHeaders(), cache: "no-store" });
-}
-
-export async function getNote(userId: string, noteId: string) {
-  return apiFetch(`/api/notes/${noteId}`, { headers: await getAuthHeaders(), cache: "no-store" });
-}
-
-export async function createNote(userId: string, parentId: string, title: string, content: string) {
-  return apiFetch("/api/notes", {
-    method: "POST",
-    headers: await getAuthHeaders(),
-    body: JSON.stringify({ parent_id: parentId, title, content })
-  });
-}
-
-export async function updateNote(userId: string, noteId: string, payload: any) {
-  return apiFetch(`/api/notes/${noteId}`, {
-    method: "PATCH",
-    headers: await getAuthHeaders(),
-    body: JSON.stringify(payload)
-  });
-}
-
-export async function deleteNote(userId: string, noteId: string) {
-  return apiFetch(`/api/notes/${noteId}`, {
-    method: "DELETE",
-    headers: await getAuthHeaders()
-  });
-}
-
-export async function summarizeNote(userId: string, noteId: string) {
-  return apiFetch(`/api/notes/${noteId}/summarize`, {
-    method: "POST",
-    headers: await getAuthHeaders()
-  });
-}
-
-// Notion Auth
-export async function getNotionAuthUrl(userId: string) {
-  return apiFetch("/api/auth/notion/authorize", { headers: await getAuthHeaders() });
-}
-
-export async function getNotionStatus(userId: string) {
-  try {
-    return await apiFetch("/api/auth/notion/status", { headers: await getAuthHeaders(), cache: "no-store" });
-  } catch {
-    return { connected: false };
-  }
-}
-
-export async function disconnectNotion(userId: string) {
-  return apiFetch("/api/auth/notion/disconnect", {
-    method: "POST",
-    headers: await getAuthHeaders()
-  });
-}
 export async function sendBriefEmail(userId: string, payload: { event_id: string, summary: string, attendees: string[] }) {
   return apiFetch("/api/brief/send_email", {
     method: "POST",

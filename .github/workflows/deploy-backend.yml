@@ -111,5 +111,5 @@ jobs:
             --concurrency 10 \
             --timeout 120 \
             --cpu-throttling \
-            --set-env-vars "FRONTEND_ORIGIN=${{ vars.FRONTEND_ORIGIN }},GOOGLE_LOGIN_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/auth/callback,GOOGLE_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/connect/google,NOTION_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/connect/notion" \
+            --set-env-vars "FRONTEND_ORIGIN=${{ vars.FRONTEND_ORIGIN }},GOOGLE_LOGIN_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/auth/callback,GOOGLE_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/connect/google" \
             --set-secrets "$SECRETS"

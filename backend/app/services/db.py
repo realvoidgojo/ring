@@ -19,7 +19,6 @@ _TABLE_COLUMNS: dict[str, set[str]] = {
     "reminders": {"id", "user_id", "title", "body", "remind_at", "status", "source_conversation_id", "created_at"},
     "briefings": {"id", "user_id", "event_id", "brief_text", "attendees", "created_at"},
     "google_tokens": {"user_id", "access_token", "refresh_token", "scopes", "expiry", "enabled_calendar", "enabled_drive", "enabled_mail", "created_at"},
-    "notion_tokens": {"user_id", "access_token", "workspace_id", "workspace_name", "workspace_icon", "bot_id", "owner", "duplicated_template_id"},
     "pending_requests": {"id", "user_id", "kind", "payload", "expires_at"},
     "memory_profiles": {"user_id", "profile"},
     "memory_vectors": {"user_id", "kind", "id", "payload", "embedding", "created_at"},
@@ -32,13 +31,12 @@ _CONFLICT_KEYS: dict[str, tuple[str, ...]] = {
     "reminders": ("id",),
     "briefings": ("id",),
     "google_tokens": ("user_id",),
-    "notion_tokens": ("user_id",),
     "pending_requests": ("id",),
     "memory_profiles": ("user_id",),
     "memory_vectors": ("user_id", "kind", "id"),
 }
 
-_JSONB_COLUMNS = {"attendees", "owner", "payload", "profile"}
+_JSONB_COLUMNS = {"attendees", "payload", "profile"}
 _VECTOR_COLUMNS = {"embedding"}
 
 
@@ -246,15 +244,3 @@ class DatabaseService:
     @classmethod
     def get_google_token(cls, user_id: str) -> dict[str, Any] | None:
         return cls.get_by_id("google_tokens", user_id, "user_id")
-
-    @classmethod
-    def sync_notion_token(cls, user_id: str, data: dict[str, Any]) -> QueryResult:
-        return cls.upsert("notion_tokens", {"user_id": user_id, **data})
-
-    @classmethod
-    def get_notion_token(cls, user_id: str) -> dict[str, Any] | None:
-        return cls.get_by_id("notion_tokens", user_id, "user_id")
-
-    @classmethod
-    def delete_notion_token(cls, user_id: str) -> QueryResult:
-        return cls.delete("notion_tokens", user_id, "user_id")
