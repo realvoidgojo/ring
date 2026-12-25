@@ -28,8 +28,8 @@ class Settings(BaseSettings):
     google_login_redirect_uri: str = "http://localhost:3000/auth/callback"
     google_redirect_uri: str = "http://localhost:3000/connect/google"
 
-    fast_llm_model: str = "llama-3.1-8b-instant"
-    reasoning_llm_model: str = "llama-3.3-70b-versatile"
+    fast_llm_model: str = "openai/gpt-oss-20b"
+    reasoning_llm_model: str = "openai/gpt-oss-120b"
 
     brevo_sender: str | None = None
     brevo_api_key: str | None = None

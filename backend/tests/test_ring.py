@@ -263,3 +263,16 @@ def test_db_rejects_unknown_table_or_column():
         DatabaseService.select("nonexistent_table")
     with pytest.raises(ValueError):
         DatabaseService.select("tasks", filters={"injected; drop table users": "x"})
+
+
+def test_transcribe_uses_groq_whisper(signed_in, monkeypatch):
+    monkeypatch.setattr(settings, "groq_api_key", "test")
+    llm = MagicMock()
+    llm.audio.transcriptions.create = AsyncMock(return_value=MagicMock(text="list my last mail"))
+    with patch.object(assistant, "_get_client", return_value=llm):
+        res = client.post(
+            "/api/assistant/transcribe",
+            files={"file": ("voice.webm", b"webm-bytes", "audio/webm")},
+        )
+        assert res.status_code == 200
+        assert res.json() == {"text": "list my last mail"}

@@ -3,12 +3,13 @@
 import base64
 import io
 import json
+import logging
 import re
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from googleapiclient.http import MediaIoBaseUpload
 from pydantic import BaseModel, Field, ValidationError
 
@@ -21,6 +22,7 @@ from app.services.embeddings import embed_text
 from app.services.vector_store import search_user_context
 from app.services.pending import reserve, consume
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/assistant")
 FIELDS = {
     "memory_search": ["query"],
@@ -35,6 +37,7 @@ FIELDS = {
     "drive_create": ["name", "body"],
     "drive_rename": ["id", "name"],
     "drive_trash": ["id"],
+    "mail_list": [],
     "mail_search": ["query"],
     "mail_read": ["id"],
     "mail_trash": ["id"],
@@ -112,7 +115,7 @@ async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
         response = await _get_client().chat.completions.create(
             model=settings.reasoning_llm_model,
             temperature=0.2,
-            max_tokens=1200,
+            max_tokens=2048,
             response_format={"type": "json_object"},
             messages=[
                 {"role": "system", "content": prompt},
@@ -131,6 +134,7 @@ async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
     except (ValueError, ValidationError):
         raise HTTPException(422, "Please rephrase that request")
     except Exception:
+        logger.exception("Assistant turn failed")
         raise HTTPException(503, "Assistant unavailable. Try again later.")
     op = {"action": plan.action, "args": plan.args}
     return {
@@ -138,6 +142,29 @@ async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
         "pending": reserve(user_id, "action", op),
         **op,
     }
+
+
+@router.post("/transcribe")
+async def transcribe(
+    file: UploadFile = File(...),
+    user_id: UUID = Depends(get_current_user_id),
+):
+    if not settings.groq_api_key:
+        raise HTTPException(503, "Set GROQ_API_KEY to enable voice transcription")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "Empty audio recording")
+    if len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(413, "Audio recording too large")
+    try:
+        result = await _get_client().audio.transcriptions.create(
+            file=(file.filename or "voice.webm", raw),
+            model="whisper-large-v3-turbo",
+        )
+        return {"text": (getattr(result, "text", None) or "").strip()}
+    except Exception:
+        logger.exception("Audio transcription failed")
+        raise HTTPException(503, "Transcription unavailable. Try again later.")
 
 
 def execute(service, action, args):
@@ -240,15 +267,18 @@ def execute(service, action, args):
     if not api:
         raise HTTPException(409, "Connect Gmail in My Apps")
     messages, drafts = api.users().messages(), api.users().drafts()
-    if action == "mail_search":
-        ids = messages.list(userId="me", q=args["query"], maxResults=5).execute()
+    if action in ("mail_search", "mail_list"):
+        list_kwargs = {"userId": "me", "maxResults": 5}
+        if action == "mail_search":
+            list_kwargs["q"] = args["query"]
+        ids = messages.list(**list_kwargs).execute()
         return [
             messages.get(
                 userId="me",
                 id=item["id"],
                 format="metadata",
-                metadataHeaders=["Subject", "From"],
-                fields="id,payload/headers",
+                metadataHeaders=["Subject", "From", "Date"],
+                fields="id,snippet,payload/headers",
             ).execute()
             for item in ids.get("messages", [])
         ]

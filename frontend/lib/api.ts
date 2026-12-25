@@ -251,6 +251,26 @@ export async function postAuthenticated(path: string, payload: unknown) {
   return apiFetch(path, { method: "POST", headers: await getAuthHeaders(), body: JSON.stringify(payload) });
 }
 
+export async function transcribeAudio(blob: Blob): Promise<{ text: string }> {
+  const token = await getAuthToken();
+  if (!token) {
+    if (typeof window !== "undefined") window.location.href = "/login";
+    throw new Error("Unauthorized: No active session");
+  }
+  const form = new FormData();
+  form.append("file", blob, "voice.webm");
+  const res = await fetch(`${API}/api/assistant/transcribe`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  if (!res.ok) {
+    if (res.status === 401 && typeof window !== "undefined") clearSession();
+    throw new Error(`API Error (${res.status})`);
+  }
+  return res.json();
+}
+
 export async function disconnectGoogle(userId: string) {
   return apiFetch("/api/auth/google/disconnect", {
     method: "POST",
