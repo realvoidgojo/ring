@@ -150,7 +150,7 @@ function EmailReaderCard({
             sandbox="allow-popups allow-popups-to-escape-sandbox"
             srcDoc={srcDoc}
             className={`w-full border-0 bg-white transition-[height] duration-150 ${
-              expanded ? "h-[720px]" : "h-[460px]"
+              expanded ? "h-[780px]" : "h-[540px]"
             }`}
           />
         </div>

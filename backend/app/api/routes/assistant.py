@@ -506,22 +506,43 @@ def execute(service, action, args):
         item = item.get("message", item)
         payload = item.get("payload", {})
 
+        def _b64_decode(raw_b64: str) -> bytes:
+            return base64.urlsafe_b64decode(raw_b64 + "=" * (-len(raw_b64) % 4))
+
         def plain(part):
             if part.get("mimeType") == "text/plain" and not part.get("filename"):
-                return base64.urlsafe_b64decode(part["body"].get("data", "")).decode(
+                return _b64_decode(part.get("body", {}).get("data", "")).decode(
                     errors="replace"
                 )
             return "".join(plain(child) for child in part.get("parts", []))
 
         def html_fallback(part):
             if part.get("mimeType") == "text/html" and not part.get("filename"):
-                return base64.urlsafe_b64decode(part["body"].get("data", "")).decode(
+                return _b64_decode(part.get("body", {}).get("data", "")).decode(
                     errors="replace"
                 )
             return "".join(html_fallback(child) for child in part.get("parts", []))
 
+        def collect_cids(part, out):
+            mime = part.get("mimeType", "")
+            data_b64 = part.get("body", {}).get("data")
+            if mime.startswith("image/") and isinstance(data_b64, str) and data_b64:
+                for h in part.get("headers", []):
+                    if h.get("name", "").lower() == "content-id":
+                        cid = h.get("value", "").strip("<> ")
+                        if cid:
+                            std_b64 = base64.b64encode(_b64_decode(data_b64)).decode()
+                            out[cid] = f"data:{mime};base64,{std_b64}"
+            for child in part.get("parts", []):
+                collect_cids(child, out)
+
         raw_text = plain(payload)
         raw_html = html_fallback(payload)
+        if isinstance(raw_html, str) and "cid:" in raw_html:
+            cids: dict[str, str] = {}
+            collect_cids(payload, cids)
+            for cid, data_uri in cids.items():
+                raw_html = raw_html.replace(f"cid:{cid}", data_uri)
         cleaned = _clean_email_text(raw_text) if isinstance(raw_text, str) and raw_text else (
             _html_to_text(raw_html) if isinstance(raw_html, str) and raw_html else ""
         )
