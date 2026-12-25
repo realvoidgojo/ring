@@ -1,0 +1,357 @@
+import { Brain, Calendar as CalendarIcon, ExternalLink, FileText, Mail } from "lucide-react";
+
+function decodeSnippet(text: string) {
+  const named: Record<string, string> = {amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " "};
+  return text.replace(/&(amp|lt|gt|quot|apos|nbsp|#\d+|#x[\da-f]+);/gi, (match, key: string) => {
+    if (!key.startsWith("#")) return named[key.toLowerCase()] ?? match;
+    const code = key[1].toLowerCase() === "x" ? parseInt(key.slice(2), 16) : Number(key.slice(1));
+    return code <= 0x10ffff ? String.fromCodePoint(code) : match;
+  });
+}
+
+export type Proposal = { pending: string; action: string; args: Record<string, string> };
+export type ToolResultPayload = { action: string; data: any };
+export type Line = { who: string; text?: string; result?: ToolResultPayload };
+
+const DESTRUCTIVE_ACTIONS = new Set([
+  "mail_send",
+  "mail_trash",
+  "draft_delete",
+  "drive_trash",
+  "calendar_delete",
+  "notion_archive",
+]);
+
+function headerVal(headers: Array<{ name: string; value: string }> | undefined, key: string): string {
+  return headers?.find((h) => h.name.toLowerCase() === key.toLowerCase())?.value || "";
+}
+
+function formatEventTime(slot: { dateTime?: string; date?: string } | undefined): string {
+  if (!slot) return "";
+  const raw = slot.dateTime || slot.date;
+  if (!raw) return "";
+  if (!slot.dateTime) return raw;
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime())
+    ? raw
+    : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+export function ToolResultCard({
+  action,
+  data,
+  onFollowUp,
+  disabled,
+}: {
+  action: string;
+  data: any;
+  onFollowUp: (prompt: string) => void;
+  disabled: boolean;
+}) {
+
+
+  const renderBody = () => {
+    if ((action === "mail_list" || action === "mail_search") && Array.isArray(data)) {
+      if (data.length === 0) return <p className="text-xs text-zinc-400">No matching emails found.</p>;
+      return (
+        <div className="divide-y divide-zinc-800">
+          {data.map((m: any) => {
+            const headers = m?.payload?.headers;
+            const subject = headerVal(headers, "Subject") || "(No subject)";
+            const from = headerVal(headers, "From");
+            const date = headerVal(headers, "Date");
+            return (
+              <div
+                key={m.id}
+                className="py-4 space-y-1.5"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Mail className="h-4 w-4 text-ringaccent shrink-0" />
+                    <span className="font-medium text-sm text-white truncate">{subject}</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => onFollowUp(`Read email ${m.id}`)}
+                    className="shrink-0 rounded-lg border border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent transition-colors disabled:opacity-50"
+                  >
+                    Read
+                  </button>
+                </div>
+                {from && <p className="text-xs text-zinc-400 truncate">{from}</p>}
+                {m.snippet && <p className="text-xs text-zinc-300 line-clamp-2">{decodeSnippet(m.snippet)}</p>}
+                {date && <p className="text-xs text-zinc-400">{date}</p>}
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    if (action === "mail_read" || action === "draft_read") {
+      const subject = headerVal(data?.headers, "Subject") || "(No subject)";
+      const from = headerVal(data?.headers, "From");
+      const to = headerVal(data?.headers, "To");
+      return (
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 space-y-2.5">
+          <div className="flex items-center gap-2">
+            <Mail className="h-4 w-4 text-ringaccent shrink-0" />
+            <h3 className="font-semibold text-sm text-white">{subject}</h3>
+          </div>
+          {from && <p className="text-xs text-zinc-400">From: {from}</p>}
+          {to && <p className="text-xs text-zinc-400">To: {to}</p>}
+          <div className="border-t border-zinc-800 pt-2.5 text-sm text-zinc-200 whitespace-pre-wrap break-words">
+            {data?.text || "(Empty message)"}
+          </div>
+        </div>
+      );
+    }
+
+    if (action === "draft_list") {
+      const drafts = data?.drafts || [];
+      if (drafts.length === 0) return <p className="text-xs text-zinc-400">No drafts found.</p>;
+      return (
+        <div className="space-y-2">
+          {drafts.map((d: any) => (
+            <div
+              key={d.id}
+              className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 px-3.5 py-2.5"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Mail className="h-4 w-4 text-ringaccent shrink-0" />
+                <span className="text-xs text-zinc-300 truncate">Draft ID: {d.id}</span>
+              </div>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onFollowUp(`Read draft ${d.id}`)}
+                className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent"
+              >
+                Read
+              </button>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    if (action === "calendar_list") {
+      const items = data?.items || [];
+      if (items.length === 0) return <p className="text-xs text-zinc-400">No upcoming events.</p>;
+      return (
+        <div className="divide-y divide-zinc-800">
+          {items.map((ev: any) => (
+            <div
+              key={ev.id}
+              className="flex items-start justify-between gap-3 py-4"
+            >
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <CalendarIcon className="h-4 w-4 text-ringaccent shrink-0" />
+                  <span className="font-medium text-sm text-white truncate">
+                    {ev.summary || "Untitled event"}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-400">
+                  {formatEventTime(ev.start)}
+                  {ev.end ? ` — ${formatEventTime(ev.end)}` : ""}
+                </p>
+              </div>
+              {ev.htmlLink && (
+                <a
+                  href={ev.htmlLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:border-ringaccent hover:text-ringaccent"
+                >
+                  Open <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    if (action === "drive_search") {
+      const files = data?.files || [];
+      if (files.length === 0) return <p className="text-xs text-zinc-400">No Drive files found.</p>;
+      return (
+        <div className="divide-y divide-zinc-800">
+          {files.map((f: any) => (
+            <div
+              key={f.id}
+              className="flex items-center justify-between gap-3 py-4"
+            >
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-ringaccent shrink-0" />
+                  <span className="font-medium text-sm text-white truncate">{f.name}</span>
+                </div>
+                <p className="text-xs text-zinc-400 truncate">{f.mimeType}</p>
+              </div>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onFollowUp(`Read Drive file ${f.id}`)}
+                className="shrink-0 rounded-lg border border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent"
+              >
+                Read
+              </button>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    if (action === "drive_read") {
+      return (
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 space-y-2">
+          <div className="flex items-center gap-2">
+            <FileText className="h-4 w-4 text-ringaccent shrink-0" />
+            <h3 className="font-semibold text-sm text-white">{data?.name || "Drive file"}</h3>
+          </div>
+          <div className="border-t border-zinc-800 pt-2.5 text-sm text-zinc-200 whitespace-pre-wrap break-words">
+            {data?.text || "(Binary or non-text file)"}
+          </div>
+        </div>
+      );
+    }
+
+    if (action === "notion_search" && Array.isArray(data)) {
+      if (data.length === 0) return <p className="text-xs text-zinc-400">No Notion pages found.</p>;
+      return (
+        <div className="divide-y divide-zinc-800">
+          {data.map((p: any) => (
+            <div
+              key={p.id}
+              className="flex items-center justify-between gap-3 py-4"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className="h-4 w-4 text-ringaccent shrink-0" />
+                <span className="font-medium text-sm text-white truncate">{p.title || "Untitled"}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {p.url && (
+                  <a
+                    href={p.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-2.5 py-1 text-xs text-zinc-300 hover:border-ringaccent"
+                  >
+                    Open <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onFollowUp(`Read Notion page ${p.id}`)}
+                  className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent"
+                >
+                  Read
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    if (action === "notion_read" && typeof data === "string") {
+      return (
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 text-sm text-zinc-200 whitespace-pre-wrap break-words">
+          {data || "(Empty Notion page)"}
+        </div>
+      );
+    }
+
+    if (action === "memory_search" && Array.isArray(data)) {
+      if (data.length === 0) return <p className="text-xs text-zinc-400">No matching memories found.</p>;
+      return (
+        <div className="divide-y divide-zinc-800">
+          {data.map((m: any, idx: number) => (
+            <div
+              key={idx}
+              className="py-4 space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs text-ringaccent font-medium">
+                  <Brain className="h-3.5 w-3.5" />
+                  Memory
+                </div>
+                {typeof m.score === "number" && (
+                  <span className="rounded-full bg-ringaccent/10 px-2 py-0.5 text-xs text-ringaccent">
+                    {Math.round(m.score * 100)}% match
+                  </span>
+                )}
+              </div>
+              <p className="text-sm text-zinc-200 whitespace-pre-wrap break-words">{m.text}</p>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    return (
+      <div className="py-4 text-xs text-zinc-300 space-y-1">
+        {data && typeof data === "object" ? (
+          Object.entries(data).map(([k, v]) => (
+            <div key={k} className="flex gap-2 break-all">
+              <span className="font-medium text-zinc-400">{k}:</span>
+              <span>{typeof v === "string" ? v : JSON.stringify(v)}</span>
+            </div>
+          ))
+        ) : (
+          <span>{String(data)}</span>
+        )}
+      </div>
+    );
+  };
+
+  return <div className="w-full min-w-0 [overflow-wrap:anywhere]">{renderBody()}</div>;
+}
+
+export function ActionReview({proposal, busy, decide}: {
+  proposal: Proposal; busy: boolean; decide: (choice: "confirm" | "cancel") => void;
+}) {
+  return (
+            <div className="rounded-xl border border-ringaccent/40 bg-zinc-950/90 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold capitalize text-white">
+                  Review {proposal.action.replaceAll("_", " ")}
+                </h2>
+
+              </div>
+              <div className="grid gap-2.5 text-sm">
+                {Object.entries(proposal.args).map(([key, value]) => (
+                  <div key={key} className="rounded-lg bg-zinc-900/80 px-3 py-2 break-words whitespace-pre-wrap">
+                    <span className="block text-xs capitalize text-zinc-400">{key}</span>
+                    <span className="text-zinc-100">{value}</span>
+                  </div>
+                ))}
+              </div>
+              {DESTRUCTIVE_ACTIONS.has(proposal.action) && (
+                <p className="text-xs text-amber-300">
+                  Check the target before confirming.
+                </p>
+              )}
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  disabled={busy}
+                  onClick={() => decide("confirm")}
+                  className="rounded-lg bg-ringaccent px-4 py-2 text-sm font-semibold text-black hover:opacity-90 disabled:opacity-50"
+                >
+                  {busy ? "Working…" : "Confirm"}
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() => decide("cancel")}
+                  className="rounded-lg border border-zinc-700 px-4 py-2 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+  );
+}

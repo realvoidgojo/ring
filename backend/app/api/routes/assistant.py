@@ -149,12 +149,40 @@ async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
     except Exception:
         logger.exception("Assistant turn failed")
         raise HTTPException(503, "Assistant unavailable. Try again later.")
+    return propose(user_id, plan)
+
+
+def propose(user_id: UUID, plan: Plan):
     op = {"action": plan.action, "args": plan.args}
     return {
         "reply": "Please review the details before I continue.",
         "pending": reserve(user_id, "action", op),
         **op,
     }
+
+
+class VoiceTool(Plan):
+    reply: str = ""
+    transcript: str = Field(max_length=12000)
+
+
+@router.get("/tools")
+def voice_tools(user_id: UUID = Depends(get_current_user_id)):
+    """Field definitions only. Provider credentials never enter the call."""
+    return FIELDS
+
+
+@router.post("/tools/prepare")
+def prepare_voice_tool(body: VoiceTool, user_id: UUID = Depends(get_current_user_id)):
+    # A client-side tool can only request a review. Execution requires the
+    # same owner-bound, single-use confirmation as a typed request.
+    try:
+        question = validate_plan(body, body.transcript.splitlines())
+    except ValueError:
+        raise HTTPException(422, "Invalid action or arguments")
+    if question:
+        return {"reply": question}
+    return propose(user_id, body)
 
 
 @router.post("/transcribe")

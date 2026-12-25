@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import type Vapi from "@vapi-ai/web";
 import { Phone, PhoneOff, Settings2, Sparkles } from "lucide-react";
 import { getRealUserId } from "@/lib/user";
-import { createConversation } from "@/lib/api";
+import { ActionReview, ToolResultCard, type Proposal, type ToolResultPayload } from "./ToolCards";
+import { callOptions, parseToolEvent } from "@/lib/voice";
+import { createConversation, getVoiceTools, postAuthenticated } from "@/lib/api";
 
 const ENV_ASSISTANT_ID = process.env.NEXT_PUBLIC_VAPI_ASSISTANT_ID || "";
 const ENV_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPI_PUBLIC_KEY || "";
@@ -23,6 +25,57 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
   const [publicKey, setPublicKey] = useState(ENV_PUBLIC_KEY);
   const [assistantId, setAssistantId] = useState(ENV_ASSISTANT_ID);
   const transcript = useRef("");
+  const userTurns = useRef<string[]>([]);
+  const [proposal, setProposal] = useState<Proposal>();
+  const [result, setResult] = useState<ToolResultPayload>();
+  const [busy, setBusy] = useState(false);
+  const reviewing = useRef(false);
+  const thread = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = thread.current;
+    if (!el) return;
+    const review = el.querySelector<HTMLElement>("[data-review]");
+    el.scrollTop = review ? review.offsetTop : el.scrollHeight;
+  }, [lines, proposal, result]);
+
+  function notify(content: string, respond = true) {
+    try {
+      client.current?.send({
+        type: "add-message", message: { role: "system", content },
+        triggerResponseEnabled: respond,
+      });
+    } catch {
+      setError("The call ended. Check the action status here.");
+    }
+  }
+
+  async function decide(choice: "confirm" | "cancel") {
+    if (!proposal || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const data = await postAuthenticated("/api/assistant/" + proposal.pending + "/" + choice, {});
+      const action = proposal.action;
+      if (choice === "cancel") {
+        setStatus("Cancelled.");
+        notify("The user cancelled the review. Do not retry.");
+      } else {
+        setStatus(action.replaceAll("_", " ") + " completed.");
+        if (data.result != null) setResult({action, data: data.result});
+        // Send status only. Provider data stays in the signed-in browser.
+        notify("Ring confirmed " + action + " completed. Results are on the user's screen. Do not repeat the operation.");
+        window.dispatchEvent(new CustomEvent("ring:action-completed", { detail: { action } }));
+      }
+    } catch (e: any) {
+      setError(e?.message || "Check the connected app before retrying.");
+      notify("Ring could not confirm the result. Ask the user to check My Apps. Do not retry.");
+    } finally {
+      reviewing.current = false;
+      setProposal(undefined);
+      setBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!ENV_PUBLIC_KEY) {
@@ -68,21 +121,60 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
         return;
       }
       const { default: VapiClient } = await import("@vapi-ai/web");
+      const fields = await getVoiceTools();
+      const seen = new Set<string>();
       const instance = new VapiClient(publicKey.trim());
+      userTurns.current = [];
+      setResult(undefined);
       client.current = instance;
       transcript.current = "";
       setLines([]);
 
       instance.on("call-start", () => setPhase("active"));
-      instance.on("message", (event: any) => {
+      instance.on("message", async (event: any) => {
+        if (client.current !== instance) return;
+        if (event.type === "tool-calls") {
+          const calls = parseToolEvent(event, fields, seen);
+          if (!calls.length) return;
+          if (reviewing.current || calls.length !== 1) {
+            notify("Only one request can be reviewed at a time. Wait for the current review or ask for one action.");
+            return;
+          }
+          reviewing.current = true;
+          setError("");
+          setStatus("Preparing review…");
+          try {
+            const prepared = await postAuthenticated("/api/assistant/tools/prepare", {
+              ...calls[0], transcript: userTurns.current.join("\n").slice(-12000),
+            });
+            if (client.current !== instance) return;
+            setStatus("");
+            if (!prepared.pending) {
+              reviewing.current = false;
+              notify("Ask this follow-up question: " + prepared.reply);
+              return;
+            }
+            setProposal(prepared);
+            setResult(undefined);
+            notify("Awaiting on-screen confirmation. Do not claim completion.", false);
+          } catch {
+            reviewing.current = false;
+            setStatus("");
+            setError("Couldn’t prepare the request. Check the details and try again.");
+            notify("The action could not be prepared. Ask for missing details.");
+          }
+          return;
+        }
         if (event.type !== "transcript" || event.transcriptType !== "final") return;
         const role: "You" | "Ring" = event.role === "user" ? "You" : "Ring";
+        if (role === "You") userTurns.current.push(event.transcript);
         transcript.current += `${role}: ${event.transcript}\n`;
         setLines((prev) => [...prev, { role, text: event.transcript }]);
       });
       instance.on("call-end", async () => {
         if (client.current !== instance) return;
         client.current = null;
+        reviewing.current = false;
         if (transcript.current.trim()) {
           setPhase("saving");
           try {
@@ -100,11 +192,10 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
         setPhase("idle");
       });
 
+      const options = callOptions(fields, Intl.DateTimeFormat().resolvedOptions().timeZone);
       await instance.start(assistantId.trim(), {
-        variableValues: {
-          system_context:
-            "Speak naturally in the user's language. Ask one short question at a time for missing information. Gather details only. Ring will show a separate action review after the call. Never claim to have changed an app.",
-        },
+        ...options,
+        clientMessages: options.clientMessages as unknown as "tool-calls",
       });
     } catch (err: any) {
       setPhase("idle");
@@ -113,15 +204,15 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
   }
 
   return (
-    <div className="rounded-2xl border border-ringborder/60 bg-ringcard/90 p-6 space-y-5">
+    <div className="flex flex-col min-h-0 flex-1 gap-3 rounded-2xl border border-ringborder/60 bg-ringcard/90 p-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <span className={`h-2.5 w-2.5 rounded-full ${phase === "active" ? "bg-ringaccent animate-pulse" : "bg-zinc-600"}`} />
-            <h2 className="text-lg font-semibold text-white">Vapi Live Voice Call</h2>
+            <h2 className="text-lg font-semibold text-white">Vapi call</h2>
           </div>
           <p className="text-xs text-zinc-400">
-            Real-time conversational voice via Vapi (uses Vapi credits). Transcripts save automatically when the call ends.
+            Uses Vapi credits. Calls save automatically. Review actions here before they run.
           </p>
         </div>
 
@@ -138,24 +229,22 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
       {(!configured || showConfig) && (
         <form onSubmit={saveLocalConfig} className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4 space-y-3">
           <p className="text-xs text-zinc-400">
-            Enter your Vapi browser Public Key and Assistant ID (saved in this browser, or set{" "}
-            <code className="text-zinc-300">NEXT_PUBLIC_VAPI_PUBLIC_KEY</code> and{" "}
-            <code className="text-zinc-300">NEXT_PUBLIC_VAPI_ASSISTANT_ID</code> in Vercel).
+            Saved in this browser. Use your public key only.
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <input
               type="text"
               value={publicKey}
               onChange={(e) => setPublicKey(e.target.value)}
-              placeholder="Vapi Public Key"
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-ringaccent focus:outline-none"
+              aria-label="Vapi public key" placeholder="Vapi public key"
+              className="min-w-0 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-ringaccent focus:outline-none"
             />
             <input
               type="text"
               value={assistantId}
               onChange={(e) => setAssistantId(e.target.value)}
-              placeholder="Vapi Assistant ID"
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-ringaccent focus:outline-none"
+              aria-label="Vapi assistant ID" placeholder="Vapi assistant ID"
+              className="min-w-0 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-ringaccent focus:outline-none"
             />
           </div>
           <div className="flex items-center gap-3">
@@ -186,17 +275,17 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
         </div>
       )}
 
-      <div className="min-h-36 max-h-72 overflow-y-auto rounded-xl border border-zinc-800/80 bg-zinc-950/60 p-4 space-y-3">
-        {lines.length === 0 ? (
-          <p className="text-sm text-zinc-500">
+      <div ref={thread} role="log" aria-label="Vapi conversation" className="ring-thread relative min-h-0 flex-1 overflow-y-auto pr-3 space-y-3">
+        {lines.length === 0 && !proposal && !result ? (
+          <p className="text-sm text-zinc-400">
             {phase === "active"
               ? "Call connected — speak naturally..."
-              : "Start a call to speak with Ring using Vapi's low-latency voice pipeline."}
+              : "Your transcript will appear here."}
           </p>
         ) : (
           lines.map((line, i) => (
             <div key={i} className={`flex flex-col ${line.role === "You" ? "items-end" : "items-start"}`}>
-              <span className="mb-1 text-[11px] font-medium text-zinc-500">{line.role}</span>
+              <span className="mb-1 text-xs font-medium text-zinc-400">{line.role}</span>
               <div
                 className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm whitespace-pre-wrap break-words ${
                   line.role === "You"
@@ -209,12 +298,43 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
             </div>
           ))
         )}
+        {proposal && (
+          <div data-review>
+            <ActionReview proposal={proposal} busy={busy} decide={decide} />
+          </div>
+        )}
+        {result && (
+          <div data-review>
+            <ToolResultCard
+              {...result}
+              disabled={busy || !!proposal || (phase !== "active" && phase !== "idle")}
+              onFollowUp={(prompt) => {
+                if (phase === "active" && client.current) {
+                  userTurns.current.push(prompt);
+                  transcript.current += `You: ${prompt}\n`;
+                  setLines((prev) => [...prev, { role: "You", text: prompt }]);
+                  try {
+                    client.current.send({
+                      type: "add-message",
+                      message: { role: "user", content: prompt },
+                      triggerResponseEnabled: true,
+                    });
+                  } catch {
+                    setError("Could not send follow-up to the active call.");
+                  }
+                } else {
+                  onReview("You: " + prompt);
+                }
+              }}
+            />
+          </div>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
-          disabled={phase === "starting" || phase === "saving" || !configured}
+          disabled={phase === "starting" || phase === "saving" || !configured || (phase === "idle" && !!proposal)}
           onClick={() => (phase === "active" ? client.current?.stop() : call())}
           className={`inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition-all disabled:opacity-50 ${
             phase === "active"
@@ -226,7 +346,7 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
           {{ idle: "Start Vapi call", active: "End call", starting: "Connecting…", saving: "Saving…" }[phase]}
         </button>
 
-        {transcript.current.trim() && phase === "idle" && (
+        {!proposal && transcript.current.trim() && phase === "idle" && (
           <button
             type="button"
             onClick={() => onReview(transcript.current)}

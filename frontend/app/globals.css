@@ -60,3 +60,11 @@ body {
   animation: spinSlower 35s linear infinite;
 }
 
+
+.ring-thread {
+  scrollbar-width: thin;
+  scrollbar-color: #47504f transparent;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+}

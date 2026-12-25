@@ -295,3 +295,35 @@ def test_transcribe_uses_groq_whisper(signed_in, monkeypatch):
         )
         assert res.status_code == 200
         assert res.json() == {"text": "list my last mail"}
+
+
+def test_vapi_voice_tools_and_prepare(signed_in):
+    tools_res = client.get("/api/assistant/tools")
+    assert tools_res.status_code == 200
+    assert "mail_list" in tools_res.json()
+    assert "calendar_create" in tools_res.json()
+
+    # Missing recipient triggers follow-up question without reserving a pending action
+    missing_res = client.post(
+        "/api/assistant/tools/prepare",
+        json={"action": "mail_send", "args": {"subject": "Hi", "body": "Hello"}, "transcript": ""},
+    )
+    assert missing_res.status_code == 200
+    assert "pending" not in missing_res.json()
+    assert "reply" in missing_res.json()
+
+    # Valid tool call reserves a pending action for on-screen review
+    req_id = str(uuid4())
+    with patch.object(assistant, "reserve", return_value=req_id) as reserve_mock:
+        ok_res = client.post(
+            "/api/assistant/tools/prepare",
+            json={
+                "action": "mail_send",
+                "args": {"to": "ada@example.com", "subject": "Hi", "body": "Hello"},
+                "transcript": "Send an email to ada@example.com",
+            },
+        )
+        assert ok_res.status_code == 200
+        assert ok_res.json()["pending"] == req_id
+        assert ok_res.json()["action"] == "mail_send"
+        reserve_mock.assert_called_once()

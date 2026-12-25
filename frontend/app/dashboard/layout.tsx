@@ -138,14 +138,14 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   );
 
   return (
-    <div className="flex h-screen bg-ringbg text-zinc-100 overflow-hidden relative font-sans">
+    <div className="flex h-dvh bg-ringbg text-zinc-100 overflow-hidden relative font-sans">
       {/* Sidebar Desktop */}
       <aside className="hidden md:flex w-64 max-w-[260px] flex-shrink-0 flex-col border-r border-ringborder bg-ringcard">
         <SidebarContent />
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex-1 relative h-full overflow-y-auto pb-24 md:pb-0">
+      <main className={`flex-1 min-w-0 relative h-full pb-24 md:pb-0 ${["/dashboard/record", "/dashboard/chat"].includes(pathname) ? "flex flex-col overflow-hidden" : "overflow-y-auto"}`}>
         {due.length > 0 && <Link href="/dashboard/reminders" role="status" className="block p-3 text-amber-200">Due now · {due.join(", ")}</Link>}
           {children}
       </main>

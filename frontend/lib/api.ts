@@ -356,3 +356,7 @@ export async function updateProfile(displayName: string) {
     body: JSON.stringify({ display_name: displayName })
   });
 }
+
+export async function getVoiceTools(): Promise<Record<string, string[]>> {
+  return apiFetch("/api/assistant/tools", { headers: await getAuthHeaders(), cache: "no-store" });
+}

@@ -2,15 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Brain,
-  Calendar as CalendarIcon,
-  ExternalLink,
-  FileText,
-  Mail,
   Mic,
   Phone,
   Send,
-  Sparkles,
   Square,
   Volume2,
   VolumeX,
@@ -19,332 +13,14 @@ import {
 import { RingVoiceButton } from "./RingVoiceButton";
 import { postAuthenticated, transcribeAudio } from "@/lib/api";
 
-type Proposal = { pending: string; action: string; args: Record<string, string> };
-type ToolResultPayload = { action: string; data: any };
-type Line = { who: string; text?: string; result?: ToolResultPayload };
-
-const DESTRUCTIVE_ACTIONS = new Set([
-  "mail_send",
-  "mail_trash",
-  "draft_delete",
-  "drive_trash",
-  "calendar_delete",
-  "notion_archive",
-]);
+import { ActionReview, ToolResultCard, type Proposal, type Line, type ToolResultPayload } from "./ToolCards";
+import { createEndpointDetector } from "@/lib/voice";
 
 const QUICK_PROMPTS = [
   "List my recent emails",
   "What is on my calendar?",
   "Search my memories",
 ];
-
-function headerVal(headers: Array<{ name: string; value: string }> | undefined, key: string): string {
-  return headers?.find((h) => h.name.toLowerCase() === key.toLowerCase())?.value || "";
-}
-
-function formatEventTime(slot: { dateTime?: string; date?: string } | undefined): string {
-  if (!slot) return "";
-  const raw = slot.dateTime || slot.date;
-  if (!raw) return "";
-  if (!slot.dateTime) return raw;
-  const d = new Date(raw);
-  return Number.isNaN(d.getTime())
-    ? raw
-    : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
-function ToolResultCard({
-  action,
-  data,
-  onFollowUp,
-  disabled,
-}: {
-  action: string;
-  data: any;
-  onFollowUp: (prompt: string) => void;
-  disabled: boolean;
-}) {
-  const [showRaw, setShowRaw] = useState(false);
-
-  const renderBody = () => {
-    if ((action === "mail_list" || action === "mail_search") && Array.isArray(data)) {
-      if (data.length === 0) return <p className="text-xs text-zinc-400">No matching emails found.</p>;
-      return (
-        <div className="space-y-2.5">
-          {data.map((m: any) => {
-            const headers = m?.payload?.headers;
-            const subject = headerVal(headers, "Subject") || "(No subject)";
-            const from = headerVal(headers, "From");
-            const date = headerVal(headers, "Date");
-            return (
-              <div
-                key={m.id}
-                className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5 space-y-1.5"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Mail className="h-4 w-4 text-ringaccent shrink-0" />
-                    <span className="font-medium text-sm text-white truncate">{subject}</span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => onFollowUp(`Read email ${m.id}`)}
-                    className="shrink-0 rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent transition-colors disabled:opacity-50"
-                  >
-                    Read
-                  </button>
-                </div>
-                {from && <p className="text-xs text-zinc-400 truncate">{from}</p>}
-                {m.snippet && <p className="text-xs text-zinc-300 line-clamp-2">{m.snippet}</p>}
-                {date && <p className="text-[11px] text-zinc-500">{date}</p>}
-              </div>
-            );
-          })}
-        </div>
-      );
-    }
-
-    if (action === "mail_read" || action === "draft_read") {
-      const subject = headerVal(data?.headers, "Subject") || "(No subject)";
-      const from = headerVal(data?.headers, "From");
-      const to = headerVal(data?.headers, "To");
-      return (
-        <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 space-y-2.5">
-          <div className="flex items-center gap-2">
-            <Mail className="h-4 w-4 text-ringaccent shrink-0" />
-            <h3 className="font-semibold text-sm text-white">{subject}</h3>
-          </div>
-          {from && <p className="text-xs text-zinc-400">From: {from}</p>}
-          {to && <p className="text-xs text-zinc-400">To: {to}</p>}
-          <div className="border-t border-zinc-800 pt-2.5 text-sm text-zinc-200 whitespace-pre-wrap break-words max-h-64 overflow-y-auto">
-            {data?.text || "(Empty message)"}
-          </div>
-        </div>
-      );
-    }
-
-    if (action === "draft_list") {
-      const drafts = data?.drafts || [];
-      if (drafts.length === 0) return <p className="text-xs text-zinc-400">No drafts found.</p>;
-      return (
-        <div className="space-y-2">
-          {drafts.map((d: any) => (
-            <div
-              key={d.id}
-              className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 px-3.5 py-2.5"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <Mail className="h-4 w-4 text-ringaccent shrink-0" />
-                <span className="text-xs text-zinc-300 truncate">Draft ID: {d.id}</span>
-              </div>
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => onFollowUp(`Read draft ${d.id}`)}
-                className="rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent"
-              >
-                Read
-              </button>
-            </div>
-          ))}
-        </div>
-      );
-    }
-
-    if (action === "calendar_list") {
-      const items = data?.items || [];
-      if (items.length === 0) return <p className="text-xs text-zinc-400">No upcoming events.</p>;
-      return (
-        <div className="space-y-2.5">
-          {items.map((ev: any) => (
-            <div
-              key={ev.id}
-              className="flex items-start justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5"
-            >
-              <div className="space-y-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <CalendarIcon className="h-4 w-4 text-ringaccent shrink-0" />
-                  <span className="font-medium text-sm text-white truncate">
-                    {ev.summary || "Untitled event"}
-                  </span>
-                </div>
-                <p className="text-xs text-zinc-400">
-                  {formatEventTime(ev.start)}
-                  {ev.end ? ` — ${formatEventTime(ev.end)}` : ""}
-                </p>
-              </div>
-              {ev.htmlLink && (
-                <a
-                  href={ev.htmlLink}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] text-zinc-300 hover:border-ringaccent hover:text-ringaccent"
-                >
-                  Open <ExternalLink className="h-3 w-3" />
-                </a>
-              )}
-            </div>
-          ))}
-        </div>
-      );
-    }
-
-    if (action === "drive_search") {
-      const files = data?.files || [];
-      if (files.length === 0) return <p className="text-xs text-zinc-400">No Drive files found.</p>;
-      return (
-        <div className="space-y-2">
-          {files.map((f: any) => (
-            <div
-              key={f.id}
-              className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5"
-            >
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-ringaccent shrink-0" />
-                  <span className="font-medium text-sm text-white truncate">{f.name}</span>
-                </div>
-                <p className="text-[11px] text-zinc-500 truncate">{f.mimeType}</p>
-              </div>
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => onFollowUp(`Read Drive file ${f.id}`)}
-                className="shrink-0 rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent"
-              >
-                Read
-              </button>
-            </div>
-          ))}
-        </div>
-      );
-    }
-
-    if (action === "drive_read") {
-      return (
-        <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 space-y-2">
-          <div className="flex items-center gap-2">
-            <FileText className="h-4 w-4 text-ringaccent shrink-0" />
-            <h3 className="font-semibold text-sm text-white">{data?.name || "Drive file"}</h3>
-          </div>
-          <div className="border-t border-zinc-800 pt-2.5 text-sm text-zinc-200 whitespace-pre-wrap break-words max-h-64 overflow-y-auto">
-            {data?.text || "(Binary or non-text file)"}
-          </div>
-        </div>
-      );
-    }
-
-    if (action === "notion_search" && Array.isArray(data)) {
-      if (data.length === 0) return <p className="text-xs text-zinc-400">No Notion pages found.</p>;
-      return (
-        <div className="space-y-2">
-          {data.map((p: any) => (
-            <div
-              key={p.id}
-              className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <FileText className="h-4 w-4 text-ringaccent shrink-0" />
-                <span className="font-medium text-sm text-white truncate">{p.title || "Untitled"}</span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {p.url && (
-                  <a
-                    href={p.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] text-zinc-300 hover:border-ringaccent"
-                  >
-                    Open <ExternalLink className="h-3 w-3" />
-                  </a>
-                )}
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => onFollowUp(`Read Notion page ${p.id}`)}
-                  className="rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent"
-                >
-                  Read
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      );
-    }
-
-    if (action === "notion_read" && typeof data === "string") {
-      return (
-        <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 text-sm text-zinc-200 whitespace-pre-wrap break-words max-h-64 overflow-y-auto">
-          {data || "(Empty Notion page)"}
-        </div>
-      );
-    }
-
-    if (action === "memory_search" && Array.isArray(data)) {
-      if (data.length === 0) return <p className="text-xs text-zinc-400">No matching memories found.</p>;
-      return (
-        <div className="space-y-2.5">
-          {data.map((m: any, idx: number) => (
-            <div
-              key={idx}
-              className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5 space-y-1.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs text-ringaccent font-medium">
-                  <Brain className="h-3.5 w-3.5" />
-                  Memory
-                </div>
-                {typeof m.score === "number" && (
-                  <span className="rounded-full bg-ringaccent/10 px-2 py-0.5 text-[11px] text-ringaccent">
-                    {Math.round(m.score * 100)}% match
-                  </span>
-                )}
-              </div>
-              <p className="text-sm text-zinc-200 whitespace-pre-wrap break-words">{m.text}</p>
-            </div>
-          ))}
-        </div>
-      );
-    }
-
-    return (
-      <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5 text-xs text-zinc-300 space-y-1">
-        {data && typeof data === "object" ? (
-          Object.entries(data).map(([k, v]) => (
-            <div key={k} className="flex gap-2 break-all">
-              <span className="font-medium text-zinc-400">{k}:</span>
-              <span>{typeof v === "string" ? v : JSON.stringify(v)}</span>
-            </div>
-          ))
-        ) : (
-          <span>{String(data)}</span>
-        )}
-      </div>
-    );
-  };
-
-  return (
-    <div className="w-full space-y-1.5">
-      {renderBody()}
-      <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={() => setShowRaw((v) => !v)}
-          className="text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors"
-        >
-          {showRaw ? "Hide raw data" : "Raw data"}
-        </button>
-      </div>
-      {showRaw && (
-        <pre className="w-full overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs text-zinc-400">
-          {JSON.stringify(data, null, 2)}
-        </pre>
-      )}
-    </div>
-  );
-}
 
 export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?: boolean }) {
   const [mode, setMode] = useState<"chat" | "vapi">("chat");
@@ -377,6 +53,8 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
   const preferWhisper = useRef(false);
   const dialogue = useRef<string[]>([]);
   const bottom = useRef<HTMLDivElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
 
   const add = (who: string, text?: string, result?: ToolResultPayload) =>
     setLines((prev) => [...prev, { who, text, result }]);
@@ -430,7 +108,11 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
   }, [stop]);
 
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const list = log.current;
+    if (!list || !follow.current) return;
+    const last = bottom.current?.previousElementSibling as HTMLElement | null;
+    list.scrollTop = last && last.offsetHeight > list.clientHeight
+      ? last.offsetTop : list.scrollHeight;
   }, [lines, proposal]);
 
   async function startWhisperRecording() {
@@ -442,22 +124,26 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       if (!active.current || session !== voiceSession.current) {
         stream.getTracks().forEach(track => track.stop());
         return;
       }
       mediaStream.current = stream;
       peakAudio.current = 0;
+      const startedAt = performance.now();
 
       try {
         const ctx = new AudioContext();
         audioCtx.current = ctx;
+        if (ctx.state === "suspended") await ctx.resume();
+        if (!active.current || voiceSession.current !== session) return;
+        const detect = createEndpointDetector();
         const source = ctx.createMediaStreamSource(stream);
         const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
+        analyser.fftSize = 2048;
         source.connect(analyser);
-        const data = new Uint8Array(analyser.frequencyBinCount);
+        const data = new Uint8Array(analyser.fftSize);
         meterTimer.current = window.setInterval(() => {
           analyser.getByteTimeDomainData(data);
           let sum = 0;
@@ -468,9 +154,17 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
           const rms = Math.sqrt(sum / data.length);
           if (rms > peakAudio.current) peakAudio.current = rms;
           setMicLevel(Math.min(100, Math.round(rms * 400)));
-        }, 100);
+          const endpoint = detect(rms, performance.now());
+          if (endpoint === "send") finishWhisperRecording();
+          else if (endpoint === "waiting" && performance.now() - startedAt >= 12000) {
+            stop();
+            setNotice("No speech detected. Start voice when you’re ready.");
+          }
+        }, 50);
       } catch {
+        if (session !== voiceSession.current) return;
         peakAudio.current = 1;
+        setNotice("Pause detection is unavailable. Use Send now to finish your turn.");
       }
 
       setRecordSeconds(0);
@@ -482,7 +176,6 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
         }
       }, 1000);
 
-      const startedAt = performance.now();
       const recorder = new MediaRecorder(stream);
       mediaRecorder.current = recorder;
       audioChunks.current = [];
@@ -502,7 +195,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
         }
         const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
         if (!heardAudio || blob.size < 1200) {
-          setNotice("No speech detected. Speak clearly into your mic and click Stop & send.");
+          setNotice("No speech detected. Try again closer to your microphone.");
           setPhase("");
           active.current = false;
           return;
@@ -532,7 +225,6 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
         }
       };
 
-      setNotice("");
       setLiveDictation("");
       setPhase("Recording…");
       recorder.start();
@@ -555,6 +247,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
 
   function listen() {
     if (!active.current) return;
+    setNotice("");
     if (!demo && (preferWhisper.current || !speechAvailable)) {
       void startWhisperRecording();
       return;
@@ -672,6 +365,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
     setBusy(true);
     setDraft("");
     setNotice("");
+    follow.current = true;
     add("You", message);
     if (active.current) setPhase("Thinking…");
 
@@ -716,6 +410,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
 
   async function decide(choice: "confirm" | "cancel") {
     if (!proposal) return;
+    follow.current = true;
     const executedAction = proposal.action;
     stop();
     setBusy(true);
@@ -734,6 +429,9 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
       }
 
       const data = await postAuthenticated(`/api/assistant/${proposal.pending}/${choice}`, {});
+      if (choice === "confirm") {
+        window.dispatchEvent(new CustomEvent("ring:action-completed", { detail: { action: executedAction } }));
+      }
       add("Ring", choice === "cancel" ? "Cancelled." : "Completed.");
       if (data.result !== undefined && data.result !== null) {
         const source =
@@ -776,18 +474,14 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
   }
 
   const canVoice = demo ? speechAvailable : speechAvailable || recorderAvailable;
+  const fullPage = !demo && tag === "chat";
   const isRecordingWhisper = phase.startsWith("Recording");
 
   return (
-    <section className="mx-auto w-full max-w-3xl space-y-5 p-4 md:p-8 text-left text-zinc-100 font-sans">
+    <section className={`mx-auto flex min-w-0 w-full max-w-4xl flex-col gap-4 p-4 md:p-6 text-left text-zinc-100 font-sans ${fullPage ? "flex-1 min-h-0" : "h-[75dvh] min-h-[460px]"}`}>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-white">Talk to Ring</h1>
-          <p className="text-sm text-zinc-400">
-            {demo
-              ? "Interactive email draft walkthrough — runs locally in your browser."
-              : "Ask questions, search memories, or review Calendar, Drive, Gmail, and Notion actions."}
-          </p>
+          <h1 className="text-xl md:text-2xl font-semibold tracking-tight text-white">Talk to Ring</h1>
         </div>
 
         {!demo && (
@@ -800,7 +494,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
               }`}
             >
               <Mic className="h-3.5 w-3.5" />
-              Chat & Voice
+              Chat & voice
             </button>
             <button
               type="button"
@@ -825,6 +519,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
             const prompt = text
               .split("\n")
               .filter((line) => line.startsWith("You: "))
+              .map((line) => line.replace(/^You:\s*/, ""))
               .join("\n")
               .slice(-4000);
             setMode("chat");
@@ -832,14 +527,19 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
           }}
         />
       ) : (
-        <div className="rounded-2xl border border-ringborder/60 bg-ringcard/90 p-4 md:p-6 space-y-4 shadow-xl">
-          <div role="log" className="min-h-[260px] max-h-[54vh] overflow-y-auto pr-1 space-y-4">
+        <div className="flex flex-1 min-h-0 min-w-0 flex-col gap-3 rounded-2xl border border-ringborder/60 bg-ringcard/90 p-3 md:p-5">
+          <div ref={log} role="log" aria-label="Conversation"
+            onScroll={e => {
+              const list = e.currentTarget;
+              follow.current = list.scrollHeight - list.scrollTop - list.clientHeight < 56;
+            }}
+            className="ring-thread relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-3 space-y-4">
             {lines.length === 0 && (
               <div className="flex flex-col items-start justify-center py-8 space-y-4">
                 <p className="text-sm text-zinc-400">
                   {demo
                     ? "Let’s draft an email. What’s the subject?"
-                    : "Try asking Ring to check your inbox, upcoming events, or saved memories:"}
+                    : "What would you like to do?"}
                 </p>
                 {!demo && (
                   <div className="flex flex-wrap gap-2">
@@ -847,11 +547,10 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
                       <button
                         key={q}
                         type="button"
-                        disabled={busy}
+                        disabled={busy || !!phase}
                         onClick={() => void send(q)}
                         className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700/80 bg-zinc-900/80 px-3.5 py-1.5 text-xs text-zinc-300 hover:border-ringaccent/50 hover:text-white transition-colors"
                       >
-                        <Sparkles className="h-3 w-3 text-ringaccent" />
                         {q}
                       </button>
                     ))}
@@ -864,12 +563,12 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
               const isUser = line.who === "You";
               return (
                 <div key={i} className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}>
-                  <span className="mb-1 text-[11px] font-medium text-zinc-500">{line.who}</span>
+                  <span className="mb-1 text-xs font-medium text-zinc-400">{line.who}</span>
                   {line.result ? (
                     <ToolResultCard
                       action={line.result.action}
                       data={line.result.data}
-                      disabled={busy || !!proposal}
+                      disabled={busy || !!proposal || !!phase}
                       onFollowUp={(prompt) => void send(prompt)}
                     />
                   ) : (
@@ -886,6 +585,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
                 </div>
               );
             })}
+            {proposal && <ActionReview proposal={proposal} busy={busy} decide={decide} />}
             <div ref={bottom} />
           </div>
 
@@ -903,10 +603,10 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-ringaccent">
                   {isRecordingWhisper
-                    ? `Recording · ${60 - recordSeconds}s left to send`
+                    ? `Listening · pause to send · ${60 - recordSeconds}s left`
                     : "Hearing:"}
                 </span>
-                {isRecordingWhisper && <span className="text-zinc-400">Whisper</span>}
+
               </div>
               {isRecordingWhisper && (
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
@@ -929,47 +629,9 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
             </div>
           )}
 
-          {proposal ? (
-            <div className="rounded-xl border border-ringaccent/40 bg-zinc-950/90 p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold capitalize text-white">
-                  Review: {proposal.action.replaceAll("_", " ")}
-                </h2>
-                <span className="text-[11px] text-ringaccent">Approval required</span>
-              </div>
-              <div className="grid gap-2.5 text-sm">
-                {Object.entries(proposal.args).map(([key, value]) => (
-                  <div key={key} className="rounded-lg bg-zinc-900/80 px-3 py-2 break-words whitespace-pre-wrap">
-                    <span className="block text-[11px] uppercase tracking-wider text-zinc-400">{key}</span>
-                    <span className="text-zinc-100">{value}</span>
-                  </div>
-                ))}
-              </div>
-              {DESTRUCTIVE_ACTIONS.has(proposal.action) && (
-                <p className="text-xs text-amber-300">
-                  Please verify every field above before confirming this action.
-                </p>
-              )}
-              <div className="flex items-center gap-2 pt-1">
-                <button
-                  disabled={busy}
-                  onClick={() => decide("confirm")}
-                  className="rounded-lg bg-ringaccent px-4 py-2 text-sm font-semibold text-black hover:opacity-90 disabled:opacity-50"
-                >
-                  {busy ? "Working…" : "Confirm"}
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={() => decide("cancel")}
-                  className="rounded-lg border border-zinc-700 px-4 py-2 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          ) : (
+          {!proposal && (
             <form
-              className="flex items-center gap-2"
+              className="flex items-center gap-2 border-t border-zinc-800 pt-3"
               onSubmit={(e) => {
                 e.preventDefault();
                 void send(draft);
@@ -1020,7 +682,7 @@ export function Assistant({ tag = "chat", demo = false }: { tag?: string; demo?:
                   }`}
                 >
                   {phase ? <Square className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-                  {isRecordingWhisper ? "Stop & send" : phase ? "Stop" : "Start voice"}
+                  {isRecordingWhisper ? "Send now" : phase ? "Stop" : "Start voice"}
                 </button>
               )}
               {isRecordingWhisper && (
