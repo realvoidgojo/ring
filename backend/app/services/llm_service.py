@@ -88,6 +88,22 @@ async def process_full_conversation(transcript: str, existing_profile: dict, tim
         raise
 
 
+_PROFILE_KEYS = ("facts", "preferences", "people", "projects", "topics")
+_PROFILE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "profile",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {key: {"type": "array", "items": {"type": "string"}} for key in _PROFILE_KEYS},
+            "required": list(_PROFILE_KEYS),
+            "additionalProperties": False,
+        },
+    },
+}
+
+
 async def extract_user_persona(you_messages: list[str], existing_profile: dict[str, Any]) -> dict[str, list[str]]:
     clean_lines = [line.strip() for line in you_messages if line and line.strip()]
     if not clean_lines:
@@ -107,15 +123,25 @@ async def extract_user_persona(you_messages: list[str], existing_profile: dict[s
         "User messages:\n" + "\n".join(f"- {line[:400]}" for line in clean_lines[-20:])
     )
     client = _get_client()
+    strict = settings.fast_llm_model in {"openai/gpt-oss-20b", "openai/gpt-oss-120b"}
     response = await client.chat.completions.create(
         model=settings.fast_llm_model,
         messages=[{"role": "user", "content": prompt}],
         temperature=0.1,
-        max_tokens=700,
-        response_format={"type": "json_object"},
+        max_tokens=3072,
+        response_format=_PROFILE_FORMAT if strict else {"type": "json_object"},
+        extra_body={"reasoning_effort": "low"} if strict else {},
     )
-    parsed = _parse_json(response.choices[0].message.content)
+    choice = response.choices[0]
+    if choice.finish_reason == "length" or not choice.message.content:
+        raise RuntimeError("Incomplete profile response")
+    parsed = json.loads(choice.message.content)
+    if not isinstance(parsed, dict) or any(
+        not isinstance(parsed.get(key), list) or any(not isinstance(item, str) for item in parsed[key])
+        for key in _PROFILE_KEYS
+    ):
+        raise RuntimeError("Invalid profile response")
     return {
-        key: [str(item).strip()[:140] for item in (parsed.get(key) or []) if str(item).strip()][:12]
-        for key in ("facts", "preferences", "people", "projects", "topics")
+        key: [item.strip()[:140] for item in parsed[key] if item.strip()][:12]
+        for key in _PROFILE_KEYS
     }

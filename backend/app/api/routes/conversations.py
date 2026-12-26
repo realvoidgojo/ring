@@ -210,6 +210,16 @@ async def reindex_conversation(
     if not existing or existing["user_id"] != str(user_id):
         raise HTTPException(status_code=404, detail="Conversation not found")
 
+    if existing.get("index_status") == "indexed" and existing.get("persona_status") == "failed":
+        # A profile retry must not repeat successful extraction or replace its results.
+        persona = await refresh_user_persona(user_id, existing["transcript"])
+        await asyncio.to_thread(
+            DB.update, "conversations", str(conversation_id), {"persona_status": persona["persona_status"]}
+        )
+        detail = await asyncio.to_thread(get_conversation, conversation_id, user_id)
+        detail.persona_error = persona.get("persona_error")
+        return detail
+
     extracted, persona_res = await asyncio.gather(
         process_conversation(
             user_id,

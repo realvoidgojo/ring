@@ -500,3 +500,18 @@ async def test_indexing_and_persona_failures_logged_safely_and_recoverable(signe
     assert retry_body["indexing_status"] == "indexed"
     assert retry_body["ai_error_type"] is None
     assert retry_body["persona_status"] == "succeeded"
+
+    indexed = {**row, "index_status": "indexed", "persona_status": "failed"}
+    with (
+        patch.object(DB, "get_by_id", side_effect=[indexed, {**indexed, "persona_status": "succeeded"}]),
+        patch.object(DB, "select", return_value=MagicMock(data=[])),
+        patch.object(DB, "update") as update,
+        patch.object(conv_routes, "process_conversation", AsyncMock()) as extract,
+        patch.object(conv_routes, "refresh_user_persona", AsyncMock(return_value={"persona_status": "succeeded"})),
+        patch("app.services.vector_store.get_memory_nodes_by_conversation", return_value=[]),
+    ):
+        profile_retry = client.post(f"/api/conversations/{cid}/reindex")
+    assert profile_retry.status_code == 200
+    assert profile_retry.json()["persona_status"] == "succeeded"
+    extract.assert_not_awaited()
+    update.assert_called_once_with("conversations", cid, {"persona_status": "succeeded"})
