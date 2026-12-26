@@ -102,7 +102,7 @@ export function formatToolContext(action: string, data: any): string {
   if (action === "mail_read" || action === "draft_read") {
     const subject = clean(headerValue(data?.headers, "Subject") || "(No subject)", 90);
     const from = clean(headerValue(data?.headers, "From"), 70);
-    const body = clean(data?.text, 2000);
+    const body = clean(data?.text, 5500);
     return `Tool [${action}]: ${data.id ? "id=" + data.id + " " : ""}subject="${subject}" from="${from}" body="${body}"`;
   }
 
@@ -127,7 +127,7 @@ export function formatToolContext(action: string, data: any): string {
   }
 
   if (action === "drive_read") {
-    return `Tool [drive_read]: ${data.id ? "id=" + data.id + " " : ""}name="${clean(data?.name, 80)}" text="${clean(data?.text, 2000)}"`;
+    return `Tool [drive_read]: ${data.id ? "id=" + data.id + " " : ""}name="${clean(data?.name, 80)}" text="${clean(data?.text, 5500)}"`;
   }
 
   if ((action === "draft_create" || action === "drive_create" || action === "calendar_create") && data?.id) {

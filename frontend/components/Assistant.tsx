@@ -30,6 +30,7 @@ import {
   type Line,
   type Proposal,
 } from "./ToolCards";
+import { MarkdownText } from "./MarkdownText";
 import { turnHistory, createEndpointDetector, formatToolContext } from "@/lib/voice";
 
 const QUICK_PROMPTS = [
@@ -1118,8 +1119,8 @@ export function Assistant({
                             onFollowUp={(prompt, label) => void send(prompt, label)}
                           />
                         ) : (
-                          <div className="w-full text-sm leading-relaxed text-zinc-100 whitespace-pre-wrap break-words">
-                            {line.text || (busy ? "…" : "")}
+                          <div className="w-full">
+                            {line.text ? <MarkdownText text={line.text} /> : <span className="text-sm text-zinc-400">{busy ? "…" : ""}</span>}
                           </div>
                         )}
                       </div>

@@ -434,3 +434,29 @@ def test_drive_read_large_file_explains_gracefully_with_link():
     assert res["too_large"] is True
     assert res["webViewLink"] == "https://drive.google.com/file/d/d9/view"
     assert "INTERNSHIP 1 - FINAL.pdf" in res["text"]
+
+
+@pytest.mark.asyncio
+async def test_turn_falls_back_to_plain_markdown_on_groq_json_error(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    import httpx
+    from groq import APIError as GroqAPIError
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "groq_api_key", "test")
+    uid = uuid4()
+    err = GroqAPIError("Failed to generate JSON. Please adjust your prompt.", request=httpx.Request("POST", "https://api.groq.com"), body=None)
+    llm = MagicMock()
+    llm.chat.completions.create = AsyncMock(
+        side_effect=[
+            err,
+            MagicMock(choices=[MagicMock(message=MagicMock(content="## Full Context\n\n- **Student**: Harish S"))]),
+        ]
+    )
+    with (
+        patch.object(assistant, "_get_client", return_value=llm),
+        patch.object(assistant, "get_user_profile", return_value={"preferences": []}),
+    ):
+        res = await assistant.turn(assistant.Turn(message="print full context in markdown"), uid)
+    assert "## Full Context" in res["reply"]
+    assert llm.chat.completions.create.call_count == 2
