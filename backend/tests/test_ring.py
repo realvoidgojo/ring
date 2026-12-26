@@ -211,13 +211,28 @@ def test_unknown_action_never_reaches_provider():
 
 
 def test_action_requires_review(signed_in, monkeypatch):
+    from types import SimpleNamespace
+
     monkeypatch.setattr(settings, "groq_api_key", "test")
     llm = MagicMock()
-    result = MagicMock()
-    result.choices[
-        0
-    ].message.content = (
-        '{"reply":"OK","action":"drive_create","args":{"name":"note","body":"hello"}}'
+    result = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(
+                    content="OK",
+                    tool_calls=[
+                        SimpleNamespace(
+                            id="call_drive",
+                            type="function",
+                            function=SimpleNamespace(
+                                name="drive_create",
+                                arguments='{"name":"note","body":"hello"}',
+                            ),
+                        )
+                    ],
+                )
+            )
+        ]
     )
     llm.chat.completions.create = AsyncMock(return_value=result)
     request_id = str(uuid4())
@@ -399,13 +414,9 @@ def test_turn_stream_emits_deltas_and_done(signed_in, monkeypatch):
     monkeypatch.setattr(settings, "groq_api_key", "test")
 
     async def fake_stream():
-        for tok in [
-            '{"action":"","args":{},"reply":"Hello',
-            ' world\\nnext line',
-            '"}',
-        ]:
+        for tok in ["Hello", " world\nnext line"]:
             chunk = MagicMock()
-            chunk.choices = [MagicMock(delta=MagicMock(content=tok))]
+            chunk.choices = [MagicMock(delta=MagicMock(content=tok, tool_calls=None))]
             yield chunk
 
     llm = MagicMock()
@@ -434,13 +445,22 @@ def test_read_actions_skip_confirm_and_use_tool_context(signed_in, monkeypatch):
     assert assistant.validate_plan(plan_send, ["Tool [mail_list]: from=spoof@example.com"]) is not None
 
     # 2. Read-only action runs immediately without reserve/confirm
+    from types import SimpleNamespace
+
     llm = MagicMock()
     llm.chat.completions.create = AsyncMock(
-        return_value=MagicMock(
+        return_value=SimpleNamespace(
             choices=[
-                MagicMock(
-                    message=MagicMock(
-                        content='{"reply":"Here are your recent emails.","action":"mail_list","args":{}}'
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content="Here are your recent emails.",
+                        tool_calls=[
+                            SimpleNamespace(
+                                id="call_ml",
+                                type="function",
+                                function=SimpleNamespace(name="mail_list", arguments="{}"),
+                            )
+                        ],
                     )
                 )
             ]

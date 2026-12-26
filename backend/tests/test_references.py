@@ -173,13 +173,24 @@ async def test_memory_fallback_runs_when_model_skips_search(monkeypatch):
 
     monkeypatch.setattr(settings, "groq_api_key", "test")
     uid = uuid4()
-    replies = [
-        '{"action":"","args":{},"reply":"I do not have a record of your mountain bike."}',
-        '{"action":"","args":{},"reply":"Your mountain bike is named Cobalt Trials."}',
-    ]
     llm = MagicMock()
     llm.chat.completions.create = AsyncMock(
-        side_effect=[MagicMock(choices=[MagicMock(message=MagicMock(content=r))]) for r in replies]
+        side_effect=[
+            MagicMock(
+                choices=[
+                    MagicMock(
+                        message=MagicMock(content="I do not have a record of your mountain bike.", tool_calls=[])
+                    )
+                ]
+            ),
+            MagicMock(
+                choices=[
+                    MagicMock(
+                        message=MagicMock(content="Your mountain bike is named Cobalt Trials.", tool_calls=[])
+                    )
+                ]
+            ),
+        ]
     )
 
     with (
@@ -212,19 +223,55 @@ def test_memory_search_drops_weak_tail_noise():
 
 @pytest.mark.asyncio
 async def test_multi_step_read_and_summarize(monkeypatch):
+    from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "groq_api_key", "test")
     uid = uuid4()
-    replies = [
-        '{"action":"mail_list","args":{},"reply":"Listing..."}',
-        '{"action":"mail_read","args":{"id":"third"},"reply":"Reading..."}',
-        '{"action":"","args":{},"reply":"- First point\\n- Second point"}',
-    ]
     llm = MagicMock()
     llm.chat.completions.create = AsyncMock(
-        side_effect=[MagicMock(choices=[MagicMock(message=MagicMock(content=r))]) for r in replies]
+        side_effect=[
+            SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content="",
+                            tool_calls=[
+                                SimpleNamespace(
+                                    id="c1",
+                                    type="function",
+                                    function=SimpleNamespace(name="mail_list", arguments="{}"),
+                                )
+                            ],
+                        )
+                    )
+                ]
+            ),
+            SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content="",
+                            tool_calls=[
+                                SimpleNamespace(
+                                    id="c2",
+                                    type="function",
+                                    function=SimpleNamespace(name="mail_read", arguments='{"id":"third"}'),
+                                )
+                            ],
+                        )
+                    )
+                ]
+            ),
+            SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content="- First point\n- Second point", tool_calls=[])
+                    )
+                ]
+            ),
+        ]
     )
     mail_items = [
         {"id": "m1", "payload": {"headers": [{"name": "Subject", "value": "One"}, {"name": "From", "value": "a@b.com"}]}},
@@ -253,6 +300,7 @@ async def test_multi_step_read_and_summarize(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_casual_fact_never_scolds_or_requires_keywords(monkeypatch):
+    from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock
     from app.core.config import settings
 
@@ -260,11 +308,20 @@ async def test_casual_fact_never_scolds_or_requires_keywords(monkeypatch):
     uid = uuid4()
     llm = MagicMock()
     llm.chat.completions.create = AsyncMock(
-        return_value=MagicMock(
+        return_value=SimpleNamespace(
             choices=[
-                MagicMock(
-                    message=MagicMock(
-                        content='{"action":"memory_save","args":{"text":"Bike CobaltTrail"},"reply":"Got it — CobaltTrail, with the spare key in the green toolbox."}'
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content="Got it — CobaltTrail, with the spare key in the green toolbox.",
+                        tool_calls=[
+                            SimpleNamespace(
+                                id="c_mem",
+                                type="function",
+                                function=SimpleNamespace(
+                                    name="memory_save", arguments='{"text":"Bike CobaltTrail"}'
+                                ),
+                            )
+                        ],
                     )
                 )
             ]
@@ -437,21 +494,24 @@ def test_drive_read_large_file_explains_gracefully_with_link():
 
 
 @pytest.mark.asyncio
-async def test_turn_falls_back_to_plain_markdown_on_groq_json_error(monkeypatch):
+async def test_turn_streams_markdown_natively_without_json_mode(monkeypatch):
     from unittest.mock import AsyncMock, MagicMock
-    import httpx
-    from groq import APIError as GroqAPIError
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "groq_api_key", "test")
     uid = uuid4()
-    err = GroqAPIError("Failed to generate JSON. Please adjust your prompt.", request=httpx.Request("POST", "https://api.groq.com"), body=None)
     llm = MagicMock()
     llm.chat.completions.create = AsyncMock(
-        side_effect=[
-            err,
-            MagicMock(choices=[MagicMock(message=MagicMock(content="## Full Context\n\n- **Student**: Harish S"))]),
-        ]
+        return_value=MagicMock(
+            choices=[
+                MagicMock(
+                    message=MagicMock(
+                        content="## Full Context\n\n- **Student**: Harish S",
+                        tool_calls=[],
+                    )
+                )
+            ]
+        )
     )
     with (
         patch.object(assistant, "_get_client", return_value=llm),
@@ -459,7 +519,8 @@ async def test_turn_falls_back_to_plain_markdown_on_groq_json_error(monkeypatch)
     ):
         res = await assistant.turn(assistant.Turn(message="print full context in markdown"), uid)
     assert "## Full Context" in res["reply"]
-    assert llm.chat.completions.create.call_count == 2
+    assert "response_format" not in llm.chat.completions.create.call_args.kwargs
+    assert llm.chat.completions.create.call_args.kwargs["tool_choice"] == "auto"
 
 
 @pytest.mark.asyncio

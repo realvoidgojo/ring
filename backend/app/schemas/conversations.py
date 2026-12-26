@@ -36,6 +36,10 @@ class ConversationResponse(ORMModel):
     summary: str | None
     messages: list[dict[str, Any]] | None = None
     duration_seconds: int | None
+    index_status: str = "pending"
+    index_error: str | None = None
+    persona_status: str = "pending"
+    indexed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime | None = None
     tags: list[str] | None
@@ -46,5 +50,8 @@ class ConversationDetail(BaseModel):
     extracted_tasks: list[dict]
     extracted_reminders: list[dict]
     extracted_memory_nodes: list[dict] = []
-    ai_error_type: str | None = None  # "rate_limit" or "other"
+    ai_error_type: str | None = None  # "rate_limit", "config_missing", or "other"
+    indexing_status: str | None = None
+    persona_status: str | None = None
+    persona_error: str | None = None
 

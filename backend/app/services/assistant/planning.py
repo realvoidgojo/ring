@@ -1,24 +1,23 @@
-"""Request/response schemas, reference resolution, and validation rules."""
+"""Request/response schemas, reference resolution, and policy validation rules."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
 import re
+from typing import Any
 
 from pydantic import BaseModel, Field
 
 from app.services import references
-
-READ_ACTIONS = {
-    "memory_search",
-    "drive_search",
-    "drive_read",
-    "mail_list",
-    "mail_search",
-    "mail_read",
-    "draft_list",
-    "draft_read",
-    "calendar_list",
-}
+from app.services.assistant.registry import (
+    FIELDS,
+    READ_ACTIONS,
+    TOOL_REGISTRY,
+    ToolValidationError,
+    WRITE_ACTIONS,
+    check_argument_structure,
+    get_tool_spec,
+    validate_strict_schema,
+)
 
 PERSONAL = {
     "task_create": (
@@ -41,32 +40,6 @@ PERSONAL = {
     ),
 }
 
-FIELDS = {
-    "task_create": ["title"],
-    "reminder_create": ["title", "remind_at"],
-    "memory_save": ["text"],
-    "memory_search": ["query"],
-    "drive_search": ["query"],
-    "drive_read": ["id"],
-    "drive_create": ["name", "body"],
-    "drive_rename": ["id", "name"],
-    "drive_trash": ["id"],
-    "mail_list": [],
-    "mail_search": ["query"],
-    "mail_read": ["id"],
-    "mail_trash": ["id"],
-    "draft_create": ["to", "subject", "body"],
-    "draft_update": ["id", "to", "subject", "body"],
-    "draft_list": [],
-    "draft_read": ["id"],
-    "draft_delete": ["id"],
-    "mail_send": ["to", "subject", "body"],
-    "calendar_list": [],
-    "calendar_create": ["name", "start", "end"],
-    "calendar_update": ["id", "name"],
-    "calendar_delete": ["id"],
-}
-
 
 class Turn(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
@@ -75,10 +48,10 @@ class Turn(BaseModel):
 
 
 class Plan(BaseModel):
-    reply: str = Field(max_length=16000)
+    reply: str = Field(default="", max_length=16000)
     target: str | None = None
     action: str = ""
-    args: dict[str, str] = Field(default_factory=dict)
+    args: dict[str, Any] = Field(default_factory=dict)
 
 
 class VoiceTool(Plan):
@@ -122,6 +95,8 @@ def casual_reply(plan: Plan) -> str:
 
 
 def matches_personal_request(action: str, history: list[str]) -> bool:
+    if action not in PERSONAL:
+        return False
     prefix = r"^(?:hey ring[, ]+|ring[, ]+)?(?:(?:can|could|would|will) you )?(?:please )?"
     pattern = prefix + PERSONAL[action]
     latest_user = next(
@@ -152,29 +127,30 @@ def matches_personal_request(action: str, history: list[str]) -> bool:
 
 def validate_plan(plan: Plan, history: list[str], user_email: str = "") -> str | None:
     plan.target = None
-    action, args = plan.action, plan.args
-    if action not in FIELDS:
-        raise ValueError
-    if action in PERSONAL:
-        if not matches_personal_request(action, history):
+    spec = get_tool_spec(plan.action)
+    args = check_argument_structure(spec, plan.args)
+    plan.args = args
+
+    if spec.requires_explicit_personal_intent:
+        if not matches_personal_request(spec.name, history):
             return casual_reply(plan)
-        if action == "reminder_create":
+        if spec.name == "reminder_create":
             try:
                 when = datetime.fromisoformat(args.get("remind_at", "").replace("Z", "+00:00"))
                 if not when.tzinfo or when <= datetime.now(timezone.utc):
                     raise ValueError
             except ValueError:
                 return keep_question_or(plan.reply, "When should I set that reminder for?")
-    if "id" in FIELDS[action]:
-        key = references.resolve(action, history, args.get("id", ""))
+
+    if "id" in spec.field_names:
+        key = references.resolve(spec.name, history, args.get("id", ""))
         if not key:
-            return keep_question_or(plan.reply, references.question(action))
+            return keep_question_or(plan.reply, references.question(spec.name))
         args["id"] = key
-        plan.target = references.target_label(action, key, history)
-    if action == "drive_search":
-        args.setdefault("query", "")
-    for key in FIELDS[action]:
-        if key == "query" and action == "drive_search":
+        plan.target = references.target_label(spec.name, key, history)
+
+    for key in spec.field_names:
+        if key in spec.allow_empty_fields:
             continue
         if not args.get(key, "").strip():
             fallback = {
@@ -185,8 +161,7 @@ def validate_plan(plan: Plan, history: list[str], user_email: str = "") -> str |
                 "end": "When should it end?",
             }.get(key, f"What should I use for {key}?")
             return keep_question_or(plan.reply, fallback)
-    if set(args) != set(FIELDS[action]) or any(len(v) > 8000 for v in args.values()):
-        raise ValueError
+
     user_lines = [line for line in history if not line.startswith("Ring:") and not line.startswith("Tool [")]
     if user_email:
         user_lines.append(user_email)
@@ -198,13 +173,15 @@ def validate_plan(plan: Plan, history: list[str], user_email: str = "") -> str |
         ):
             return keep_question_or(plan.reply, "What email address should I send this to?")
     if "id" in args and not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", args["id"]):
-        raise ValueError
+        raise ToolValidationError("Invalid target identifier")
     if "to" in args and not re.fullmatch(r"[^\s,;<>@]+@[^\s,;<>@]+\.[^\s,;<>@]+", args["to"]):
         return keep_question_or(plan.reply, "Could you share a valid email address for the recipient?")
     if "start" in args:
         start, end = [datetime.fromisoformat(args[key].replace("Z", "+00:00")) for key in ("start", "end")]
         if not start.tzinfo or not end.tzinfo or end <= start:
             return keep_question_or(plan.reply, "When should the event start and end, including the time zone?")
+
+    plan.args = validate_strict_schema(spec, args)
     return None
 
 

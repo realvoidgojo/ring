@@ -111,6 +111,9 @@ export default function ConversationThreadPage() {
       initialLines={savedMessages}
       initialDialogue={dialogueHistory}
       initialSummary={conv.summary || "Chat"}
+      initialIndexStatus={data.indexing_status || conv.index_status}
+      initialIndexError={data.ai_error_type || conv.index_error}
+      initialPersonaStatus={data.persona_status || conv.persona_status}
       extractedSummary={{
         tasks: data.extracted_tasks || [],
         reminders: data.extracted_reminders || [],

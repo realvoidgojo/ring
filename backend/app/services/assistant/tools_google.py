@@ -14,7 +14,13 @@ from fastapi import HTTPException
 from googleapiclient.http import MediaIoBaseUpload
 import httpx
 
-from app.services.assistant.planning import FIELDS, PERSONAL
+from app.services.assistant.planning import PERSONAL
+from app.services.assistant.registry import (
+    ToolValidationError,
+    check_argument_structure,
+    get_tool_spec,
+    validate_strict_schema,
+)
 from app.services.db import DatabaseService as DB
 
 logger = logging.getLogger(__name__)
@@ -61,7 +67,7 @@ def server_tool_context(action: str, data: object) -> str:
     if action in ("mail_read", "draft_read") and isinstance(data, dict):
         subj = clean(header_val(data.get("headers"), "Subject") or "(No subject)", 90)
         sender = clean(header_val(data.get("headers"), "From"), 70)
-        body = clean(data.get("text"), 5500)
+        body = clean(data.get("text"), 3500)
         item_id = f'id={data["id"]} ' if data.get("id") else ""
         return f'Tool [{action}]: {item_id}subject="{subj}" from="{sender}" body="{body}"'
     if action == "draft_list" and isinstance(data, dict):
@@ -86,7 +92,7 @@ def server_tool_context(action: str, data: object) -> str:
         item_id = f'id={data["id"]} ' if data.get("id") else ""
         size_note = f' size_bytes={data["size"]}' if data.get("size") else ""
         large_note = " too_large=true" if data.get("too_large") else ""
-        return f'Tool [drive_read]: {item_id}name="{clean(data.get("name"), 80)}"{size_note}{large_note} text="{clean(data.get("text"), 5500)}"'
+        return f'Tool [drive_read]: {item_id}name="{clean(data.get("name"), 80)}"{size_note}{large_note} text="{clean(data.get("text"), 3500)}"'
     if action == "memory_search" and isinstance(data, list):
         items = [f'{idx}. {clean(m.get("text") if isinstance(m, dict) else m, 240)}' for idx, m in enumerate(data[:6], start=1)]
         return "Tool [memory_search]: " + (" | ".join(items) if items else "empty")
@@ -356,19 +362,22 @@ def _execute_gmail(service, action: str, args: dict[str, str]):
 
 
 def run_tool_action(service, action: str, args: dict[str, str], *, embed_fn, search_fn, memory_upsert_fn):
-    if action not in FIELDS:
-        raise HTTPException(422, "Unsupported action")
+    try:
+        spec = get_tool_spec(action)
+        clean_args = validate_strict_schema(spec, check_argument_structure(spec, args))
+    except ToolValidationError as exc:
+        raise HTTPException(422, str(exc)) from exc
     if action in PERSONAL:
-        return _execute_personal(service, action, args, embed_fn=embed_fn, memory_upsert_fn=memory_upsert_fn)
+        return _execute_personal(service, action, clean_args, embed_fn=embed_fn, memory_upsert_fn=memory_upsert_fn)
     if action == "memory_search":
         try:
-            embedding = embed_fn(args["query"])
+            embedding = embed_fn(clean_args["query"])
         except (RuntimeError, httpx.HTTPError, KeyError, ValueError):
             logger.warning("Embedding unavailable, using keyword memory search")
             embedding = []
-        return search_fn(service.user_id, embedding, limit=5, query=args["query"])
+        return search_fn(service.user_id, embedding, limit=5, query=clean_args["query"])
     if action.startswith("drive_"):
-        return _execute_drive(service, action, args)
+        return _execute_drive(service, action, clean_args)
     if action.startswith("calendar_"):
-        return _execute_calendar(service, action, args)
-    return _execute_gmail(service, action, args)
+        return _execute_calendar(service, action, clean_args)
+    return _execute_gmail(service, action, clean_args)

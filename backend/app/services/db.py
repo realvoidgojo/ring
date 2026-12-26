@@ -14,7 +14,21 @@ from app.core.config import settings
 
 _TABLE_COLUMNS: dict[str, set[str]] = {
     "users": {"id", "google_sub", "email", "display_name", "avatar_url", "onboarded", "created_at", "updated_at"},
-    "conversations": {"id", "user_id", "transcript", "summary", "messages", "duration_seconds", "tags", "created_at", "updated_at"},
+    "conversations": {
+        "id",
+        "user_id",
+        "transcript",
+        "summary",
+        "messages",
+        "duration_seconds",
+        "tags",
+        "index_status",
+        "index_error",
+        "persona_status",
+        "indexed_at",
+        "created_at",
+        "updated_at",
+    },
     "tasks": {"id", "user_id", "title", "description", "due_date", "priority", "status", "source_conversation_id", "created_at"},
     "reminders": {"id", "user_id", "title", "body", "remind_at", "status", "source_conversation_id", "created_at"},
     "briefings": {"id", "user_id", "event_id", "brief_text", "attendees", "created_at"},
@@ -22,6 +36,40 @@ _TABLE_COLUMNS: dict[str, set[str]] = {
     "pending_requests": {"id", "user_id", "kind", "payload", "expires_at"},
     "memory_profiles": {"user_id", "profile"},
     "memory_vectors": {"user_id", "kind", "id", "payload", "embedding", "created_at"},
+    "workflows": {
+        "id",
+        "user_id",
+        "status",
+        "goal",
+        "plan",
+        "active_approval_id",
+        "waiting_step_id",
+        "error_summary",
+        "lease_owner",
+        "lease_expires_at",
+        "cancel_requested",
+        "expires_at",
+        "created_at",
+        "updated_at",
+    },
+    "workflow_steps": {
+        "workflow_id",
+        "step_id",
+        "user_id",
+        "step_order",
+        "action",
+        "args",
+        "depends_on",
+        "mode",
+        "idempotency_key",
+        "status",
+        "attempts",
+        "approval_id",
+        "result_summary",
+        "error_message",
+        "created_at",
+        "updated_at",
+    },
 }
 
 _CONFLICT_KEYS: dict[str, tuple[str, ...]] = {
@@ -34,9 +82,11 @@ _CONFLICT_KEYS: dict[str, tuple[str, ...]] = {
     "pending_requests": ("id",),
     "memory_profiles": ("user_id",),
     "memory_vectors": ("user_id", "kind", "id"),
+    "workflows": ("id",),
+    "workflow_steps": ("workflow_id", "step_id"),
 }
 
-_JSONB_COLUMNS = {"attendees", "messages", "payload", "profile"}
+_JSONB_COLUMNS = {"attendees", "messages", "payload", "profile", "plan", "args", "result_summary"}
 _VECTOR_COLUMNS = {"embedding"}
 
 
@@ -99,7 +149,8 @@ class DatabaseService:
                 min_size=0,
                 max_size=5,
                 max_idle=60,
-                kwargs={"row_factory": dict_row, "autocommit": True},
+                timeout=15.0,
+                kwargs={"row_factory": dict_row, "autocommit": True, "connect_timeout": 10},
                 open=True,
             )
             cls._pool_dsn = settings.database_url

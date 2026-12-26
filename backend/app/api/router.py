@@ -13,6 +13,7 @@ from app.api.routes import (
     memory,
     reminders,
     tasks,
+    workflows,
 )
 
 public_router = APIRouter(prefix="/api")
@@ -30,3 +31,4 @@ api_router.include_router(calendar.router, tags=["calendar"])
 api_router.include_router(auth.router, tags=["auth"])
 api_router.include_router(brief.router, tags=["brief"])
 api_router.include_router(assistant.router, tags=["assistant"])
+api_router.include_router(workflows.router, tags=["workflows"])

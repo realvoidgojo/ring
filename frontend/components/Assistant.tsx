@@ -1,18 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Brain, ChevronDown, ChevronUp, Phone, Volume2, VolumeX } from "lucide-react";
+import { Brain, ChevronDown, ChevronUp, ListChecks, Phone, Volume2, VolumeX } from "lucide-react";
 import { RingVoiceButton } from "./RingVoiceButton";
 import {
   createConversation,
+  listWorkflows,
   postAuthenticated,
+  reindexConversation,
   streamAssistantTurn,
   updateConversation,
+  type WorkflowView,
 } from "@/lib/api";
 import { getRealUserId } from "@/lib/user";
 import { type Line, type Proposal } from "./ToolCards";
 import { ChatMessageList } from "./assistant/ChatMessageList";
 import { ChatComposer } from "./assistant/ChatComposer";
+import { WorkflowPanel } from "./assistant/WorkflowPanel";
 import { useVoiceSession } from "./assistant/useVoiceSession";
 import { turnHistory, formatToolContext } from "@/lib/voice";
 
@@ -30,6 +34,9 @@ export function Assistant({
   initialDialogue,
   initialSummary,
   extractedSummary,
+  initialIndexStatus,
+  initialIndexError,
+  initialPersonaStatus,
 }: {
   tag?: string;
   demo?: boolean;
@@ -38,17 +45,34 @@ export function Assistant({
   initialDialogue?: string[];
   initialSummary?: string;
   extractedSummary?: ExtractedSummary;
+  initialIndexStatus?: string;
+  initialIndexError?: string | null;
+  initialPersonaStatus?: string;
 }) {
   const [mode, setMode] = useState<"chat" | "vapi">("chat");
   const [lines, setLines] = useState<Line[]>(initialLines ?? []);
   const [draft, setDraft] = useState("");
   const [proposal, setProposal] = useState<Proposal>();
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState(() => {
+    if (initialIndexStatus === "failed") {
+      return `Chat saved. Memory indexing failed (${initialIndexError || "other"}). Click Retry indexing.`;
+    }
+    if (initialPersonaStatus === "failed") {
+      return "Chat saved and indexed, but profile update failed. Click Retry indexing.";
+    }
+    return "";
+  });
   const [demoDraft, setDemoDraft] = useState("");
   const [conversationId, setConversationId] = useState<string | undefined>(initialConversationId);
-  const [memoryStatus, setMemoryStatus] = useState<"idle" | "saving" | "saved">("idle");
+  const [memoryStatus, setMemoryStatus] = useState<"idle" | "saving" | "saved" | "failed">(() => {
+    if (initialIndexStatus === "failed" || initialPersonaStatus === "failed") return "failed";
+    if (initialIndexStatus === "indexed") return "saved";
+    return "idle";
+  });
   const [showExtracted, setShowExtracted] = useState(false);
+  const [showWorkflows, setShowWorkflows] = useState(false);
+  const [workflows, setWorkflows] = useState<WorkflowView[]>([]);
 
   const dialogue = useRef<string[]>(initialDialogue ?? []);
   const linesRef = useRef<Line[]>(initialLines ?? []);
@@ -114,16 +138,20 @@ export function Assistant({
             }
           }
           if (pendingSave.current === save) {
-            setMemoryStatus(result.ai_error_type ? "idle" : "saved");
-            if (result.ai_error_type) {
-              setNotice("Chat saved. Memory indexing failed. Retry with Save to memory.");
+            const indexFailed = Boolean(result.ai_error_type || result.indexing_status === "failed");
+            const personaFailed = result.persona_status === "failed";
+            setMemoryStatus(indexFailed || personaFailed ? "failed" : "saved");
+            if (indexFailed) {
+              setNotice(`Chat saved. Memory indexing failed (${result.ai_error_type || "other"}). Click Retry indexing.`);
+            } else if (personaFailed) {
+              setNotice("Chat saved and indexed, but profile update failed. Click Retry indexing.");
             }
           }
           window.dispatchEvent(new CustomEvent("ring:conversations-updated"));
           return true;
         } catch {
           if (mounted.current && pendingSave.current === save) {
-            setMemoryStatus("idle");
+            setMemoryStatus("failed");
             setNotice("Could not save this chat. Retry with Save to memory.");
           }
           return false;
@@ -250,11 +278,18 @@ export function Assistant({
       });
     };
     window.addEventListener("ring:new-chat", handleNewChat);
+    if (!demo) {
+      void listWorkflows(6)
+        .then((rows) => {
+          if (mounted.current && Array.isArray(rows)) setWorkflows(rows);
+        })
+        .catch(() => {});
+    }
     return () => {
       window.removeEventListener("ring:new-chat", handleNewChat);
       mounted.current = false;
     };
-  }, []);
+  }, [demo]);
 
   async function decide(choice: "confirm" | "cancel") {
     if (!proposal) return;
@@ -314,6 +349,25 @@ export function Assistant({
 
   async function extractToMemory() {
     if (demo || dialogue.current.length === 0 || memoryStatus === "saving") return;
+    setNotice("");
+    if (conversationIdRef.current && memoryStatus === "failed") {
+      setMemoryStatus("saving");
+      try {
+        const result = await reindexConversation(conversationIdRef.current);
+        const indexFailed = Boolean(result.ai_error_type || result.indexing_status === "failed");
+        const personaFailed = result.persona_status === "failed";
+        setMemoryStatus(indexFailed || personaFailed ? "failed" : "saved");
+        if (indexFailed) {
+          setNotice(`Chat saved. Memory indexing failed (${result.ai_error_type || "other"}). Click Retry indexing.`);
+        } else if (personaFailed) {
+          setNotice("Chat saved and indexed, but profile update failed. Click Retry indexing.");
+        }
+      } catch {
+        setMemoryStatus("failed");
+        setNotice("Could not reindex conversation. Try again.");
+      }
+      return;
+    }
     setMemoryStatus("saving");
     await persistThread(linesRef.current, dialogue.current);
   }
@@ -347,7 +401,7 @@ export function Assistant({
             {lines.length > 0 && mode === "chat" && (
               <button
                 type="button"
-                disabled={memoryStatus !== "idle"}
+                disabled={memoryStatus === "saving" || memoryStatus === "saved"}
                 onClick={() => void extractToMemory()}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-800 transition-colors duration-150 disabled:opacity-50"
               >
@@ -356,9 +410,23 @@ export function Assistant({
                   ? "Saving…"
                   : memoryStatus === "saved"
                     ? "Saved to memory"
-                    : "Save to memory"}
+                    : memoryStatus === "failed"
+                      ? "Retry indexing"
+                      : "Save to memory"}
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setShowWorkflows((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-800 transition-colors duration-150"
+            >
+              <ListChecks className="h-3.5 w-3.5" />
+              Workflows
+              {workflows.some((w) => w.status === "awaiting_approval" || w.status === "running") && (
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+              )}
+            </button>
 
             <button
               type="button"
@@ -397,6 +465,15 @@ export function Assistant({
             </div>
           </div>
         </div>
+      )}
+
+      {!demo && showWorkflows && (
+        <WorkflowPanel
+          workflows={workflows}
+          onUpdated={(wf) =>
+            setWorkflows((prev) => [wf, ...prev.filter((item) => item.id !== wf.id)].slice(0, 10))
+          }
+        />
       )}
 
       {showExtracted && extractedSummary && (

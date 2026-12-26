@@ -185,8 +185,38 @@ export async function deleteReminder(userId: string, reminderId: string) {
   });
 }
 
+export async function reindexConversation(conversationId: string) {
+  return apiFetch(`/api/conversations/${conversationId}/reindex`, {
+    method: "POST",
+    headers: await getAuthHeaders()
+  });
+}
+
 export async function getMemoryProfile(userId: string) {
   return apiFetch("/api/memory/profile", { headers: await getAuthHeaders(), cache: "no-store" });
+}
+
+export async function correctMemoryProfileItem(payload: {
+  category: "facts" | "preferences" | "people" | "projects" | "topics";
+  old_text: string;
+  new_text: string;
+}) {
+  return apiFetch("/api/memory/profile/items", {
+    method: "PATCH",
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteMemoryProfileItem(
+  category: "facts" | "preferences" | "people" | "projects" | "topics",
+  text: string
+) {
+  const qs = new URLSearchParams({ category, text }).toString();
+  return apiFetch(`/api/memory/profile/items?${qs}`, {
+    method: "DELETE",
+    headers: await getAuthHeaders(),
+  });
 }
 
 export async function listMemoryNodes(userId: string) {
@@ -402,4 +432,75 @@ export async function updateProfile(displayName: string) {
 
 export async function getVoiceTools(): Promise<Record<string, string[]>> {
   return apiFetch("/api/assistant/tools", { headers: await getAuthHeaders(), cache: "no-store" });
+}
+
+export type WorkflowStepView = {
+  step_id: string;
+  step_order: number;
+  action: string;
+  mode: "read" | "write";
+  depends_on: string[];
+  status: "pending" | "running" | "awaiting_approval" | "succeeded" | "failed" | "skipped" | "cancelled" | "uncertain";
+  attempts: number;
+  idempotency_key: string;
+  approval_id?: string | null;
+  result_summary?: Record<string, any> | null;
+  error_message?: string | null;
+};
+
+export type WorkflowView = {
+  id: string;
+  status: "queued" | "running" | "awaiting_approval" | "succeeded" | "failed" | "cancelled" | "expired" | "uncertain";
+  goal: string;
+  active_approval_id?: string | null;
+  waiting_step_id?: string | null;
+  error_summary?: string | null;
+  cancel_requested: boolean;
+  expires_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  steps: WorkflowStepView[];
+};
+
+export async function listWorkflows(limit = 10): Promise<WorkflowView[]> {
+  return apiFetch(`/api/workflows?limit=${limit}`, { headers: await getAuthHeaders(), cache: "no-store" });
+}
+
+export async function createWorkflow(payload: {
+  goal: string;
+  steps: Array<{ id: string; action: string; args?: Record<string, string>; depends_on?: string[] }>;
+}): Promise<WorkflowView> {
+  return apiFetch("/api/workflows", {
+    method: "POST",
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getWorkflow(id: string): Promise<WorkflowView> {
+  return apiFetch(`/api/workflows/${id}`, { headers: await getAuthHeaders(), cache: "no-store" });
+}
+
+export async function resumeWorkflow(id: string): Promise<WorkflowView> {
+  return apiFetch(`/api/workflows/${id}/resume`, { method: "POST", headers: await getAuthHeaders() });
+}
+
+export async function approveWorkflowStep(id: string, approvalId: string): Promise<WorkflowView> {
+  return apiFetch(`/api/workflows/${id}/approve`, {
+    method: "POST",
+    headers: await getAuthHeaders(),
+    body: JSON.stringify({ approval_id: approvalId }),
+  });
+}
+
+export async function rejectWorkflowStep(id: string, approvalId: string): Promise<WorkflowView> {
+  return apiFetch(`/api/workflows/${id}/reject`, {
+    method: "POST",
+    headers: await getAuthHeaders(),
+    body: JSON.stringify({ approval_id: approvalId }),
+  });
+}
+
+export async function cancelWorkflow(id: string): Promise<WorkflowView> {
+  return apiFetch(`/api/workflows/${id}/cancel`, { method: "POST", headers: await getAuthHeaders() });
 }

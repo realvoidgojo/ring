@@ -3,6 +3,7 @@ import logging
 from typing import Any
 
 from groq import AsyncGroq
+import httpx
 
 from app.core.config import settings
 
@@ -39,7 +40,10 @@ def _get_client() -> AsyncGroq:
     if _async_client is None:
         if not settings.groq_api_key:
             raise RuntimeError("GROQ_API_KEY is not configured")
-        _async_client = AsyncGroq(api_key=settings.groq_api_key)
+        _async_client = AsyncGroq(
+            api_key=settings.groq_api_key,
+            timeout=httpx.Timeout(30.0, connect=10.0),
+        )
     return _async_client
 
 

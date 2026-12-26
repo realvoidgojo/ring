@@ -17,6 +17,7 @@ from app.services.conversation_pipeline import (
     create_conversation,
     process_conversation,
     refresh_user_persona,
+    save_conversation_index_state,
     summarize_transcript,
 )
 
@@ -44,9 +45,11 @@ async def create_conversation_endpoint(
             extracted_reminders=[],
             extracted_memory_nodes=[],
             ai_error_type=None,
+            indexing_status=conversation.get("index_status") or "pending",
+            persona_status=conversation.get("persona_status") or "pending",
         )
 
-    extracted, _ = await asyncio.gather(
+    extracted, persona_res = await asyncio.gather(
         process_conversation(
             user_id,
             uuid.UUID(conversation["id"]),
@@ -56,6 +59,14 @@ async def create_conversation_endpoint(
         ),
         refresh_user_persona(user_id, payload.transcript),
     )
+    persona_info = persona_res if isinstance(persona_res, dict) else {"persona_status": "succeeded", "persona_error": None}
+    state_updates = save_conversation_index_state(
+        str(conversation["id"]),
+        index_status=extracted.get("indexing_status") or ("failed" if extracted.get("ai_error_type") else "indexed"),
+        index_error=extracted.get("ai_error_type"),
+        persona_status=persona_info.get("persona_status") or "pending",
+    )
+    conversation = {**conversation, **state_updates}
 
     from app.services.vector_store import get_memory_nodes_by_conversation
     memory_nodes = get_memory_nodes_by_conversation(user_id, str(conversation["id"]))
@@ -66,6 +77,9 @@ async def create_conversation_endpoint(
         extracted_reminders=extracted["reminders"],
         extracted_memory_nodes=memory_nodes,
         ai_error_type=extracted.get("ai_error_type"),
+        indexing_status=conversation["index_status"],
+        persona_status=conversation["persona_status"],
+        persona_error=persona_info.get("persona_error"),
     )
 
 
@@ -107,6 +121,9 @@ def get_conversation(conversation_id: uuid.UUID, user_id: uuid.UUID = Depends(ge
             {"id": str(r["id"]), "title": r["title"], "status": r["status"], "remind_at": r["remind_at"]} for r in reminders_res.data
         ],
         extracted_memory_nodes=memory_nodes,
+        ai_error_type=conversation.get("index_error"),
+        indexing_status=conversation.get("index_status") or "pending",
+        persona_status=conversation.get("persona_status") or "pending",
     )
 
 
@@ -145,10 +162,12 @@ async def update_conversation(
             extracted_reminders=[],
             extracted_memory_nodes=[],
             ai_error_type=None,
+            indexing_status=conversation.get("index_status") or "pending",
+            persona_status=conversation.get("persona_status") or "pending",
         )
 
     transcript_for_ai = payload.transcript or existing["transcript"]
-    extracted, _ = await asyncio.gather(
+    extracted, persona_res = await asyncio.gather(
         process_conversation(
             user_id,
             conversation_id,
@@ -158,6 +177,14 @@ async def update_conversation(
         ),
         refresh_user_persona(user_id, transcript_for_ai),
     )
+    persona_info = persona_res if isinstance(persona_res, dict) else {"persona_status": "succeeded", "persona_error": None}
+    state_updates = save_conversation_index_state(
+        str(conversation_id),
+        index_status=extracted.get("indexing_status") or ("failed" if extracted.get("ai_error_type") else "indexed"),
+        index_error=extracted.get("ai_error_type"),
+        persona_status=persona_info.get("persona_status") or "pending",
+    )
+    conversation = {**conversation, **state_updates}
     from app.services.vector_store import get_memory_nodes_by_conversation
     memory_nodes = get_memory_nodes_by_conversation(user_id, str(conversation_id))
 
@@ -167,6 +194,50 @@ async def update_conversation(
         extracted_reminders=extracted["reminders"],
         extracted_memory_nodes=memory_nodes,
         ai_error_type=extracted.get("ai_error_type"),
+        indexing_status=conversation["index_status"],
+        persona_status=conversation["persona_status"],
+        persona_error=persona_info.get("persona_error"),
+    )
+
+
+@router.post("/{conversation_id}/reindex", response_model=ConversationDetail)
+async def reindex_conversation(
+    conversation_id: uuid.UUID,
+    user_id: uuid.UUID = Depends(get_current_user_id),
+) -> ConversationDetail:
+    from app.services.db import DatabaseService as DB
+    existing = DB.get_by_id("conversations", str(conversation_id))
+    if not existing or existing["user_id"] != str(user_id):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    extracted, persona_res = await asyncio.gather(
+        process_conversation(
+            user_id,
+            conversation_id,
+            existing["transcript"],
+            existing.get("tags"),
+        ),
+        refresh_user_persona(user_id, existing["transcript"]),
+    )
+    persona_info = persona_res if isinstance(persona_res, dict) else {"persona_status": "succeeded", "persona_error": None}
+    state_updates = save_conversation_index_state(
+        str(conversation_id),
+        index_status=extracted.get("indexing_status") or ("failed" if extracted.get("ai_error_type") else "indexed"),
+        index_error=extracted.get("ai_error_type"),
+        persona_status=persona_info.get("persona_status") or "pending",
+    )
+    conversation = {**existing, **state_updates}
+    from app.services.vector_store import get_memory_nodes_by_conversation
+    memory_nodes = get_memory_nodes_by_conversation(user_id, str(conversation_id))
+    return ConversationDetail(
+        conversation=ConversationResponse.model_validate(conversation),
+        extracted_tasks=extracted["tasks"],
+        extracted_reminders=extracted["reminders"],
+        extracted_memory_nodes=memory_nodes,
+        ai_error_type=extracted.get("ai_error_type"),
+        indexing_status=conversation["index_status"],
+        persona_status=conversation["persona_status"],
+        persona_error=persona_info.get("persona_error"),
     )
 
 

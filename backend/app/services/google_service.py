@@ -9,6 +9,8 @@ import os
 os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = "1"
 
 from google.auth.transport.requests import Request
+from google_auth_httplib2 import AuthorizedHttp
+import httplib2
 
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
@@ -16,6 +18,20 @@ from googleapiclient.discovery import build
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+GOOGLE_API_TIMEOUT_SECONDS = 20
+GOOGLE_REFRESH_TIMEOUT_SECONDS = 15
+
+
+class _TimeoutRequest(Request):
+    def __call__(self, url, method="GET", body=None, headers=None, timeout=None, **kwargs):
+        return super().__call__(
+            url,
+            method=method,
+            body=body,
+            headers=headers,
+            timeout=GOOGLE_REFRESH_TIMEOUT_SECONDS if timeout is None else timeout,
+            **kwargs,
+        )
 
 SCOPES = [
     "openid",
@@ -113,7 +129,7 @@ class GoogleService:
 
             token_data = DB.get_google_token(str(self.user_id))
         except Exception as se:
-            logger.error(f"Database token fetch failed: {se}")
+            logger.error("Database token fetch failed (%s)", type(se).__name__)
             return None
 
         if not token_data:
@@ -141,7 +157,7 @@ class GoogleService:
 
         if credentials.expired and credentials.refresh_token:
             try:
-                credentials.refresh(Request())
+                credentials.refresh(_TimeoutRequest())
                 new_expiry = credentials.expiry
                 if new_expiry.tzinfo is None:
                     new_expiry = new_expiry.replace(tzinfo=timezone.utc)
@@ -185,29 +201,23 @@ class GoogleService:
         )
         return {"events": events_result.get("items", [])}
 
-    def get_calendar_service(self):
-        if not self.get_status().get("enabled_calendar"):
+    def _build_service(self, service_name: str, version: str, setting_key: str):
+        if not self.get_status().get(setting_key):
             return None
         creds = self.get_credentials()
         if not creds:
             return None
-        return build("calendar", "v3", credentials=creds, cache_discovery=False)
+        authed_http = AuthorizedHttp(creds, http=httplib2.Http(timeout=GOOGLE_API_TIMEOUT_SECONDS))
+        return build(service_name, version, http=authed_http, cache_discovery=False)
+
+    def get_calendar_service(self):
+        return self._build_service("calendar", "v3", "enabled_calendar")
 
     def get_drive_service(self):
-        if not self.get_status().get("enabled_drive"):
-            return None
-        creds = self.get_credentials()
-        if not creds:
-            return None
-        return build("drive", "v3", credentials=creds, cache_discovery=False)
+        return self._build_service("drive", "v3", "enabled_drive")
 
     def get_gmail_service(self):
-        if not self.get_status().get("enabled_mail"):
-            return None
-        creds = self.get_credentials()
-        if not creds:
-            return None
-        return build("gmail", "v1", credentials=creds, cache_discovery=False)
+        return self._build_service("gmail", "v3", "enabled_mail")
 
     def get_status(self) -> dict:
         try:
@@ -223,7 +233,7 @@ class GoogleService:
                 "enabled_mail": bool(token.get("enabled_mail", True)),
             }
         except Exception as e:
-            logger.error(f"Status check failed: {e}")
+            logger.error("Status check failed (%s)", type(e).__name__)
             return {"connected": False}
 
     def update_settings(self, settings_update: dict):

@@ -1,4 +1,4 @@
-"""Assistant HTTP routes delegating planning, prompting, and provider execution."""
+"""Assistant HTTP routes delegating typed tool registry, provider adapter, and policy checks."""
 from __future__ import annotations
 
 import json
@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from googleapiclient.errors import HttpError as GoogleHttpError
 from groq import APIError as GroqAPIError
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_current_user_id
 from app.core.config import settings
@@ -33,12 +34,18 @@ from app.services.assistant.planning import (
     validate_plan,
 )
 from app.services.assistant.prompting import (
-    assistant_system_prompt,
     build_model_context,
-    extract_reply_delta,
+    build_provider_messages,
     load_user_profile,
-    plain_markdown_reply,
 )
+from app.services.assistant.provider import (
+    GroqAssistantAdapter,
+    MalformedToolCallError,
+    ToolCallRequest,
+    format_assistant_tool_call_message,
+    format_tool_result_message,
+)
+from app.services.assistant.registry import ToolValidationError, check_argument_structure, get_tool_spec
 from app.services.assistant.tools_google import (
     DONE_REPLIES,
     clean_email_text as _clean_email_text,  # noqa: F401
@@ -82,7 +89,8 @@ def propose(user_id: UUID, plan: Plan):
 
 
 def run_or_propose(user_id: UUID, plan: Plan) -> dict:
-    if plan.action in READ_ACTIONS:
+    spec = get_tool_spec(plan.action)
+    if spec.mode == "read":
         try:
             result = execute(GoogleService(user_id), plan.action, plan.args)
         except HTTPException as exc:
@@ -97,6 +105,9 @@ def run_or_propose(user_id: UUID, plan: Plan) -> dict:
                 return {"reply": "Google denied access to that item. Try reconnecting in Apps."}
             logger.exception("Google API error for %s", plan.action)
             raise HTTPException(502, "Could not load results. Check Apps before retrying.")
+        except TimeoutError:
+            logger.warning("Read action %s timed out", plan.action)
+            raise HTTPException(504, "The connected app took too long to respond. Please try again.")
         except Exception:
             logger.exception("Read action %s failed", plan.action)
             raise HTTPException(502, "Could not load results. Check Apps before retrying.")
@@ -125,68 +136,89 @@ async def model_context(user_id, zone: str, history: list[str], profile: dict | 
     return await build_model_context(user_id, zone, history, get_user_profile, profile)
 
 
+async def _handle_tool_step(
+    user_id: UUID,
+    tc: ToolCallRequest,
+    reply: str,
+    history: list[str],
+    user_email: str,
+    steps: list[dict],
+    seen_calls: set[tuple[str, str]],
+) -> tuple[dict | None, dict | None]:
+    """Validate and route a single typed tool call; returns (terminal_response, read_result)."""
+    plan = Plan(reply=reply, action=tc.name, args=tc.raw_args)
+    spec = get_tool_spec(plan.action)
+    plan.args = check_argument_structure(spec, plan.args)
+    if spec.requires_explicit_personal_intent and not matches_personal_request(plan.action, history):
+        return attach_results({"reply": casual_reply(plan)}, steps), None
+    question = validate_plan(plan, history, user_email=user_email)
+    if question:
+        return attach_results({"reply": question}, steps), None
+    if spec.requires_confirmation:
+        return attach_results(await run_in_threadpool(propose, user_id, plan), steps), None
+
+    call_sig = (plan.action, json.dumps(plan.args, sort_keys=True))
+    if call_sig in seen_calls:
+        return attach_results({"reply": "Here’s what I found."}, steps), None
+    seen_calls.add(call_sig)
+    res = await run_in_threadpool(run_or_propose, user_id, plan)
+    if "result" not in res:
+        return attach_results(res, steps), None
+    steps.append({"action": res["action"], "result": res["result"]})
+    return None, res
+
+
 @router.post("/turn")
 async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
     if not settings.groq_api_key:
         raise HTTPException(503, "Set GROQ_API_KEY to enable assistant conversations")
-    prompt = assistant_system_prompt("{reply:string, action:string, args:object}")
     history = turn_history(body)
     if is_reference_click(body.message):
-        if result := direct_read(history, user_id):
+        if result := await run_in_threadpool(direct_read, history, user_id):
             return result
 
     profile = await load_user_profile(user_id, get_user_profile)
     user_email = str(profile.get("email") or "")
+    messages = await build_provider_messages(user_id, body.zone, history, get_user_profile, profile)
+    adapter = GroqAssistantAdapter(_get_client)
     steps: list[dict] = []
     seen_calls: set[tuple[str, str]] = set()
     try:
         for step in range(MAX_READ_STEPS):
-            response = await _get_client().chat.completions.create(
-                model=settings.reasoning_llm_model,
-                temperature=0.3,
-                max_tokens=4096,
-                response_format={"type": "json_object"},
-                messages=[
-                    {"role": "system", "content": prompt},
-                    {"role": "user", "content": await model_context(user_id, body.zone, history, profile)},
-                ],
-            )
-            plan = Plan.model_validate_json(response.choices[0].message.content)
-            if not plan.action:
-                if needs_memory_fallback(body.message, plan.reply, steps) and step < MAX_READ_STEPS - 1:
-                    mem = run_or_propose(user_id, Plan(action="memory_search", args={"query": body.message}, reply=""))
+            provider_turn = await adapter.complete_turn(messages)
+            tc = provider_turn.tool_call
+            if tc is None:
+                if needs_memory_fallback(body.message, provider_turn.reply, steps) and step < MAX_READ_STEPS - 1:
+                    mem_plan = Plan(action="memory_search", args={"query": body.message}, reply="")
+                    mem = await run_in_threadpool(run_or_propose, user_id, mem_plan)
                     if mem.get("result"):
                         steps.append({"action": "memory_search", "result": mem["result"]})
+                        fallback_tc = ToolCallRequest(
+                            id=f"fallback_{step}",
+                            name="memory_search",
+                            raw_args=mem_plan.args,
+                        )
+                        messages.append(format_assistant_tool_call_message(fallback_tc))
+                        messages.append(format_tool_result_message(fallback_tc.id, "memory_search", mem["result"]))
                         history = [*history, server_tool_context("memory_search", mem["result"])]
                         continue
-                return attach_results({"reply": plan.reply}, steps)
-            if plan.action in PERSONAL and not matches_personal_request(plan.action, history):
-                return attach_results({"reply": casual_reply(plan)}, steps)
-            question = validate_plan(plan, history, user_email=user_email)
-            if question:
-                return attach_results({"reply": question}, steps)
-            if plan.action not in READ_ACTIONS:
-                return attach_results(propose(user_id, plan), steps)
+                return attach_results({"reply": provider_turn.reply}, steps)
 
-            call_sig = (plan.action, json.dumps(plan.args, sort_keys=True))
-            if call_sig in seen_calls:
-                break
-            seen_calls.add(call_sig)
-            res = run_or_propose(user_id, plan)
-            if "result" not in res:
-                return attach_results(res, steps)
-            steps.append({"action": res["action"], "result": res["result"]})
+            terminal, res = await _handle_tool_step(
+                user_id, tc, provider_turn.reply, history, user_email, steps, seen_calls
+            )
+            if terminal is not None:
+                return terminal
             if not should_continue_after_read(body.message, res["action"], step, MAX_READ_STEPS, res.get("result")):
                 return attach_results(res, steps)
+            messages.append(format_assistant_tool_call_message(tc))
+            messages.append(format_tool_result_message(tc.id, res["action"], res["result"]))
             history = [*history, server_tool_context(res["action"], res["result"])]
-    except GroqAPIError as exc:
-        if "json" in str(exc).lower():
-            plain = await plain_markdown_reply(user_id, body.zone, history, get_user_profile, _get_client, profile)
-            return attach_results({"reply": plain}, steps)
+    except (MalformedToolCallError, ToolValidationError, ValueError, ValidationError):
+        raise HTTPException(422, "Please rephrase that request")
+    except GroqAPIError:
         logger.exception("Groq API error in turn")
         raise HTTPException(503, "Assistant unavailable. Try again later.")
-    except (ValueError, ValidationError):
-        raise HTTPException(422, "Please rephrase that request")
     except HTTPException:
         raise
     except Exception:
@@ -199,7 +231,6 @@ async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
 async def turn_stream(body: Turn, user_id: UUID = Depends(get_current_user_id)):
     if not settings.groq_api_key:
         raise HTTPException(503, "Set GROQ_API_KEY to enable assistant conversations")
-    prompt = assistant_system_prompt('{"action":string,"args":object,"reply":string} (always output "action" first)')
     history = turn_history(body)
 
     def sse(event: str, payload: dict) -> str:
@@ -209,85 +240,65 @@ async def turn_stream(body: Turn, user_id: UUID = Depends(get_current_user_id)):
         step_history = list(history)
         steps: list[dict] = []
         seen_calls: set[tuple[str, str]] = set()
-        profile: dict | None = None
         try:
             if is_reference_click(body.message):
-                if result := direct_read(step_history, user_id):
+                if result := await run_in_threadpool(direct_read, step_history, user_id):
                     yield sse("done", result)
                     return
 
             profile = await load_user_profile(user_id, get_user_profile)
             user_email = str(profile.get("email") or "")
-            for step in range(MAX_READ_STEPS):
-                buf = ""
-                state = {"action_checked": False, "allow_stream": False, "pos": -1, "reply_done": False}
-                stream = await _get_client().chat.completions.create(
-                    model=settings.reasoning_llm_model,
-                    temperature=0.3,
-                    max_tokens=4096,
-                    stream=True,
-                    response_format={"type": "json_object"},
-                    messages=[
-                        {"role": "system", "content": prompt},
-                        {"role": "user", "content": await model_context(user_id, body.zone, step_history, profile)},
-                    ],
-                )
-                async for chunk in stream:
-                    piece = chunk.choices[0].delta.content if chunk.choices else None
-                    if not piece:
-                        continue
-                    buf += piece
-                    delta = extract_reply_delta(buf, state)
-                    if delta:
-                        yield sse("delta", {"delta": delta})
+            messages = await build_provider_messages(user_id, body.zone, step_history, get_user_profile, profile)
+            adapter = GroqAssistantAdapter(_get_client)
 
-                plan = Plan.model_validate_json(buf)
-                if not plan.action:
-                    if needs_memory_fallback(body.message, plan.reply, steps) and step < MAX_READ_STEPS - 1:
-                        mem = run_or_propose(user_id, Plan(action="memory_search", args={"query": body.message}, reply=""))
+            for step in range(MAX_READ_STEPS):
+                provider_turn = None
+                async for item in adapter.stream_turn(messages):
+                    if item.text:
+                        yield sse("delta", {"delta": item.text})
+                    if item.turn is not None:
+                        provider_turn = item.turn
+                if provider_turn is None:
+                    raise MalformedToolCallError("Empty provider stream")
+
+                tc = provider_turn.tool_call
+                if tc is None:
+                    if needs_memory_fallback(body.message, provider_turn.reply, steps) and step < MAX_READ_STEPS - 1:
+                        mem_plan = Plan(action="memory_search", args={"query": body.message}, reply="")
+                        mem = await run_in_threadpool(run_or_propose, user_id, mem_plan)
                         if mem.get("result"):
                             steps.append({"action": "memory_search", "result": mem["result"]})
+                            fallback_tc = ToolCallRequest(
+                                id=f"fallback_{step}",
+                                name="memory_search",
+                                raw_args=mem_plan.args,
+                            )
+                            messages.append(format_assistant_tool_call_message(fallback_tc))
+                            messages.append(format_tool_result_message(fallback_tc.id, "memory_search", mem["result"]))
                             step_history = [*step_history, server_tool_context("memory_search", mem["result"])]
                             continue
-                    yield sse("done", attach_results({"reply": plan.reply}, steps))
-                    return
-                if plan.action in PERSONAL and not matches_personal_request(plan.action, step_history):
-                    yield sse("done", attach_results({"reply": casual_reply(plan)}, steps))
-                    return
-                question = validate_plan(plan, step_history, user_email=user_email)
-                if question:
-                    yield sse("done", attach_results({"reply": question}, steps))
-                    return
-                if plan.action not in READ_ACTIONS:
-                    yield sse("done", attach_results(propose(user_id, plan), steps))
+                    yield sse("done", attach_results({"reply": provider_turn.reply}, steps))
                     return
 
-                call_sig = (plan.action, json.dumps(plan.args, sort_keys=True))
-                if call_sig in seen_calls:
-                    break
-                seen_calls.add(call_sig)
-                res = run_or_propose(user_id, plan)
-                if "result" not in res:
-                    yield sse("done", attach_results(res, steps))
+                terminal, res = await _handle_tool_step(
+                    user_id, tc, provider_turn.reply, step_history, user_email, steps, seen_calls
+                )
+                if terminal is not None:
+                    yield sse("done", terminal)
                     return
-                steps.append({"action": res["action"], "result": res["result"]})
                 if not should_continue_after_read(body.message, res["action"], step, MAX_READ_STEPS, res.get("result")):
                     yield sse("done", attach_results(res, steps))
                     return
+                messages.append(format_assistant_tool_call_message(tc))
+                messages.append(format_tool_result_message(tc.id, res["action"], res["result"]))
                 step_history = [*step_history, server_tool_context(res["action"], res["result"])]
 
             yield sse("done", attach_results({"reply": "Here’s what I found."}, steps))
-        except GroqAPIError as exc:
-            if "json" in str(exc).lower():
-                try:
-                    plain = await plain_markdown_reply(user_id, body.zone, step_history, get_user_profile, _get_client, profile)
-                    yield sse("done", attach_results({"reply": plain}, steps))
-                    return
-                except Exception:
-                    logger.exception("Plain markdown fallback failed")
-            yield sse("error", {"detail": "Assistant unavailable. Try again later."})
-        except (ValueError, ValidationError):
+        except (MalformedToolCallError, ToolValidationError, ValueError, ValidationError):
             yield sse("error", {"detail": "Please rephrase that request"})
+        except GroqAPIError:
+            logger.exception("Groq API error in streaming turn")
+            yield sse("error", {"detail": "Assistant unavailable. Try again later."})
         except HTTPException as exc:
             yield sse("error", {"detail": str(exc.detail)})
         except Exception:
@@ -303,17 +314,21 @@ async def turn_stream(body: Turn, user_id: UUID = Depends(get_current_user_id)):
 
 @router.get("/tools")
 def voice_tools(user_id: UUID = Depends(get_current_user_id)):
-    """Field definitions only. Provider credentials never enter the call."""
+    """Field definitions derived from the typed tool registry."""
     return FIELDS
 
 
 @router.post("/tools/prepare")
 def prepare_voice_tool(body: VoiceTool, user_id: UUID = Depends(get_current_user_id)):
     lines = body.transcript.splitlines()
-    if body.action in PERSONAL and not matches_personal_request(body.action, lines):
-        return {"reply": casual_reply(body)}
     try:
+        spec = get_tool_spec(body.action)
+        body.args = check_argument_structure(spec, body.args)
+        if spec.requires_explicit_personal_intent and not matches_personal_request(body.action, lines):
+            return {"reply": casual_reply(body)}
         question = validate_plan(body, lines)
+    except ToolValidationError:
+        raise HTTPException(422, "Invalid action or arguments")
     except ValueError:
         raise HTTPException(422, "Invalid action or arguments")
     if question:
