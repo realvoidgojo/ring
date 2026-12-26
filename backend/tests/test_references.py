@@ -460,3 +460,21 @@ async def test_turn_falls_back_to_plain_markdown_on_groq_json_error(monkeypatch)
         res = await assistant.turn(assistant.Turn(message="print full context in markdown"), uid)
     assert "## Full Context" in res["reply"]
     assert llm.chat.completions.create.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_model_context_keeps_persona_silent_and_omits_recent_chats():
+    uid = uuid4()
+    profile = {
+        "name": "Alex",
+        "facts": ["Bike is CobaltTrail"],
+        "preferences": [],
+        "people": [],
+        "projects": [],
+        "topics": [],
+        "recent_chats": [{"summary": "Search for PDFs", "date": "2026-12-26"}],
+    }
+    raw = await assistant.model_context(uid, "UTC", ["Schedule birthday at 6pm"], profile)
+    assert "recent_chats" not in raw
+    assert "Search for PDFs" not in raw
+    assert "Bike is CobaltTrail" in raw

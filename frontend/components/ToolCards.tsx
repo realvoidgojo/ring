@@ -455,15 +455,38 @@ export function ToolResultCard({
       return <MemorySourcesCard items={data} />;
     }
 
+    if (
+      action === "calendar_create" ||
+      action === "calendar_update" ||
+      action === "calendar_delete" ||
+      action === "draft_create" ||
+      action === "draft_update" ||
+      action === "draft_delete" ||
+      action === "mail_send" ||
+      action === "mail_trash" ||
+      action === "drive_create" ||
+      action === "drive_rename" ||
+      action === "drive_trash"
+    ) {
+      const label = data?.summary || data?.name || data?.subject;
+      return label ? (
+        <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-xs text-zinc-300">
+          {String(label)}
+        </div>
+      ) : null;
+    }
+
     return (
       <div className="py-4 text-xs text-zinc-300 space-y-1">
         {data && typeof data === "object" ? (
-          Object.entries(data).map(([k, v]) => (
-            <div key={k} className="flex gap-2 break-all">
-              <span className="font-medium text-zinc-400">{k}:</span>
-              <span>{typeof v === "string" ? v : JSON.stringify(v)}</span>
-            </div>
-          ))
+          Object.entries(data)
+            .filter(([k]) => k !== "id")
+            .map(([k, v]) => (
+              <div key={k} className="flex gap-2 break-all">
+                <span className="font-medium text-zinc-400">{k}:</span>
+                <span>{typeof v === "string" ? v : JSON.stringify(v)}</span>
+              </div>
+            ))
         ) : (
           <span>{String(data)}</span>
         )}

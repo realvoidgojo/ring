@@ -95,9 +95,8 @@ async def extract_user_persona(you_messages: list[str], existing_profile: dict[s
     prompt = (
         "Update the user's long-term personal butler profile using ONLY what the user explicitly said below.\n"
         "Rules:\n"
-        "- Extract personal facts (items owned, names of pets/bikes/places, where keys/things are kept, roles), "
-        "communication/lifestyle preferences, named people and relationships, ongoing projects, and recurring topics.\n"
-        "- NEVER create tasks, reminders, or transient tool/email requests.\n"
+        "- Extract ONLY enduring personal details (items/pets/bikes owned, where things are kept, tastes/preferences, named people and relationships, ongoing long-term projects).\n"
+        "- STRICTLY IGNORE transient app commands, searches, emails, drafts, Drive file lookups, one-off reminders, or single calendar events (never store phrases like 'looking for PDFs', 'searching Drive', or 'checking emails').\n"
         "- Keep existing accurate entries unless corrected by the user; merge concisely (max 12 per list, under 120 chars each).\n"
         "- Output valid JSON only with keys: facts, preferences, people, projects, topics.\n"
         f"Existing profile: {json.dumps(snapshot, ensure_ascii=False)}\n"
