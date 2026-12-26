@@ -83,7 +83,7 @@ def test_personal_actions_require_current_request(action, request_text, args):
 @pytest.mark.asyncio
 async def test_indexing_cannot_create_personal_actions():
     from app.services import conversation_pipeline as pipeline
-    with patch.object(pipeline, "embed_text", return_value=[1]), patch.object(DB, "upsert") as save:
+    with patch.object(DB, "query", return_value=[]), patch.object(pipeline, "embed_text", return_value=[1]), patch.object(DB, "upsert") as save:
         result = await pipeline.process_conversation(uuid4(), uuid4(), "You: I must buy milk", [])
         assert result == {"tasks": [], "reminders": [], "ai_error_type": None}
         assert save.call_count == 1
@@ -112,7 +112,7 @@ async def test_index_excludes_tool_lines_preserving_substrings():
         "Tool [mail_list]: 1. id=1a2b https://c.gle/secretlongtoken\n"
         "You: Thanks!"
     )
-    with patch.object(pipeline, "embed_text", return_value=[1]), patch.object(DB, "upsert") as save:
+    with patch.object(DB, "query", return_value=[]), patch.object(pipeline, "embed_text", return_value=[1]), patch.object(DB, "upsert") as save:
         await pipeline.process_conversation(uuid4(), uuid4(), transcript, ["chat"])
         rows = save.call_args.args[1]
         texts = [row["payload"]["text"] for row in rows]
