@@ -120,11 +120,8 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
 
   const startNewChat = () => {
     setMobileDrawerOpen(false);
-    if (pathname === "/dashboard") {
-      window.dispatchEvent(new CustomEvent("ring:new-chat"));
-    } else {
-      router.push("/dashboard");
-    }
+    const request = new Event("ring:new-chat", { cancelable: true });
+    if (window.dispatchEvent(request)) router.push("/dashboard");
   };
 
   const handleDeleteChat = async (e: React.MouseEvent, id: string) => {

@@ -54,7 +54,7 @@ def test_keyword_fallback():
     with patch.object(assistant, "embed_text", side_effect=RuntimeError), patch.object(DB, "query", return_value=[row, row]) as query:
         result = assistant.execute(assistant.GoogleService(uid), "memory_search", {"query": "Bluebird"})
         assert len(result) == 1
-        assert query.call_args.args[1] == (str(uid), str(uid), None, "Bluebird", 15)
+        assert query.call_args.args[1] == (str(uid), str(uid), str(uid), None, "Bluebird", 15)
 
 
 @pytest.mark.parametrize("request_text", ["Read email second", "read email about Proposal", "Read email reference: bb"])
@@ -89,3 +89,15 @@ async def test_indexing_cannot_create_personal_actions():
         assert save.call_count == 1
         assert save.call_args.args[0] == "memory_vectors"
         assert all(row["kind"] == "chunk" for row in save.call_args.args[1])
+
+
+@pytest.mark.asyncio
+async def test_index_only_changed_chunks():
+    from app.services import conversation_pipeline as pipeline
+    first = "A" * 900
+    rows = [{"payload": {"text": first, "chunk_index": 0}}]
+    with patch.object(DB, "query", return_value=rows), patch.object(DB, "upsert") as save, patch.object(pipeline, "embed_text", return_value=[1]) as embed:
+        result = await pipeline.process_conversation(uuid4(), uuid4(), first + " changed", [])
+        assert not result["ai_error_type"]
+        embed.assert_called_once()
+        assert [r["payload"]["chunk_index"] for r in save.call_args.args[1]] == [1]

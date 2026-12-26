@@ -1,10 +1,28 @@
 from __future__ import annotations
 
 import uuid
+from starlette.concurrency import run_in_threadpool
 from app.services.db import DatabaseService as DB
 from app.services.chunking import chunk_transcript
 from app.services.embeddings import embed_text
 from app.services.vector_store import upsert_conversation_chunks
+
+
+def index_transcript(user_id, conversation_id, transcript, tags):
+    chunks = chunk_transcript(transcript)
+    previous = {}
+    if len(chunks) > 1:
+        rows = DB.query(
+            "SELECT payload FROM memory_vectors WHERE user_id = %s AND kind = 'chunk' "
+            "AND payload->>'conversation_id' = %s",
+            (str(user_id), str(conversation_id)),
+        )
+        previous = {r["payload"]["chunk_index"]: r["payload"]["text"] for r in rows}
+    embeddings = [
+        None if previous.get(i) == chunk else embed_text(chunk)
+        for i, chunk in enumerate(chunks)
+    ]
+    upsert_conversation_chunks(user_id, conversation_id, chunks, embeddings, tags)
 
 
 async def process_conversation(
@@ -17,9 +35,7 @@ async def process_conversation(
     """Index for recall only. Saving a transcript never authorizes an action."""
     error = None
     try:
-        chunks = chunk_transcript(transcript)
-        embeddings = [embed_text(chunk) for chunk in chunks]
-        upsert_conversation_chunks(user_id, conversation_id, chunks, embeddings, tags)
+        await run_in_threadpool(index_transcript, user_id, conversation_id, transcript, tags)
     except Exception:
         error = "other"
     return {"tasks": [], "reminders": [], "ai_error_type": error}

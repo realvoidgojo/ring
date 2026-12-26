@@ -97,7 +97,8 @@ export function Assistant({
   const dialogue = useRef<string[]>(initialDialogue ?? []);
   const linesRef = useRef<Line[]>(initialLines ?? []);
   const conversationIdRef = useRef<string | undefined>(initialConversationId);
-  const extractedCountRef = useRef<number>(initialDialogue?.length ?? 0);
+  const pendingSave = useRef(Promise.resolve(true));
+  const mounted = useRef(true);
   const bottom = useRef<HTMLDivElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -113,7 +114,6 @@ export function Assistant({
     setLines(initialLines ?? []);
     linesRef.current = initialLines ?? [];
     dialogue.current = initialDialogue ?? [];
-    extractedCountRef.current = initialDialogue?.length ?? 0;
     setProposal(undefined);
     setNotice("");
     setMemoryStatus("idle");
@@ -196,21 +196,17 @@ export function Assistant({
     setSpeechAvailable(hasRecognition);
     setRecorderAvailable(hasMediaRecorder);
 
-    const handleNewChat = () => {
+    mounted.current = true;
+    const handleNewChat = (event: Event) => {
+      event.preventDefault();
       stopVoice();
       stopDictation(false);
-      conversationIdRef.current = undefined;
-      setConversationId(undefined);
-      setLines([]);
-      linesRef.current = [];
-      dialogue.current = [];
-      extractedCountRef.current = 0;
-      setProposal(undefined);
-      setDraft("");
-      setNotice("");
-      setDemoDraft("");
-      setMemoryStatus("idle");
-      setMode("chat");
+      // A clean document also clears the route cached by history.replaceState.
+      void pendingSave.current.then((saved) => {
+        if (saved || window.confirm("This chat hasn’t saved. Leave without saving?")) {
+          window.location.assign("/dashboard");
+        }
+      });
     };
 
     window.addEventListener("ring:new-chat", handleNewChat);
@@ -218,18 +214,7 @@ export function Assistant({
       window.removeEventListener("ring:new-chat", handleNewChat);
       stopVoice();
       stopDictation(false);
-      // Extract unextracted turns on unmount cleanly without blocking UI
-      if (!demo && conversationIdRef.current && dialogue.current.length > extractedCountRef.current) {
-        void updateConversation(
-          conversationIdRef.current,
-          {
-            transcript: dialogue.current.join("\n"),
-            messages: linesRef.current,
-            extract: true,
-          },
-          true
-        ).catch(() => {});
-      }
+      mounted.current = false;
     };
   }, [demo, stopDictation, stopVoice]);
 
@@ -239,54 +224,44 @@ export function Assistant({
     list.scrollTop = list.scrollHeight;
   }, [lines, proposal]);
 
-  const persistThread = useCallback(
-    async (
-      nextLines: Line[],
-      nextDialogue: string[],
-      options: { extract?: boolean; keepalive?: boolean } = {}
-    ) => {
-      if (demo || nextDialogue.length === 0) return;
-      const transcript = nextDialogue.join("\n");
-      const extract = options.extract ?? false;
+  const persistThread = useCallback((nextLines: Line[], nextDialogue: string[]) => {
+    if (demo || !nextDialogue.length) return;
+    const transcript = nextDialogue.join("\n");
+    const options = { messages: nextLines, extract: true };
+    setMemoryStatus("saving");
+    const save: Promise<boolean> = pendingSave.current.then(async () => {
       try {
-        if (!conversationIdRef.current) {
-          const userId = (await getRealUserId()) || "";
-          const created = await createConversation(userId, transcript, [tag], {
-            messages: nextLines,
-            extract,
-          });
-          const newId = created?.conversation?.id;
-          if (newId) {
-            conversationIdRef.current = newId;
-            setConversationId(newId);
-            if (typeof window !== "undefined" && window.location.pathname === "/dashboard") {
-              window.history.replaceState(null, "", `/dashboard/conversations/${newId}`);
-            }
+        const id = conversationIdRef.current;
+        const result = id
+          ? await updateConversation(id, { ...options, transcript })
+          : await createConversation((await getRealUserId()) || "", transcript, [tag], options);
+        const savedId = result?.conversation?.id;
+        if (!savedId) throw new Error("Missing conversation ID");
+        conversationIdRef.current = savedId;
+        if (!mounted.current) return true;
+        if (!id) {
+          setConversationId(savedId);
+          if (window.location.pathname === "/dashboard") {
+            window.history.replaceState(null, "", "/dashboard/conversations/" + savedId);
           }
-        } else {
-          await updateConversation(
-            conversationIdRef.current,
-            {
-              transcript,
-              messages: nextLines,
-              extract,
-            },
-            options.keepalive ?? false
-          );
         }
-        if (extract) {
-          extractedCountRef.current = nextDialogue.length;
-          setMemoryStatus("saved");
-        } else {
-          setMemoryStatus((prev) => (prev === "saved" ? "idle" : prev));
+        if (pendingSave.current === save) {
+          setMemoryStatus(result.ai_error_type ? "idle" : "saved");
+          if (result.ai_error_type) setNotice("Chat saved. Memory indexing failed. Retry with Save to memory.");
         }
         window.dispatchEvent(new CustomEvent("ring:conversations-updated"));
+        return true;
       } catch {
-        /* Keep local thread intact if network is briefly unavailable. */
+        if (mounted.current && pendingSave.current === save) {
+          setMemoryStatus("idle");
+          setNotice("Could not save this chat. Retry with Save to memory.");
+        }
+        return false;
       }
-    },
-    [demo, tag]
-  );
+    });
+    pendingSave.current = save;
+    return save;
+  }, [demo, tag]);
 
   // --- Hands-free Voice Mode (650ms endpoint VAD + Whisper / Web Speech) ---
   async function startWhisperVoiceTurn() {
@@ -852,7 +827,7 @@ export function Assistant({
       }
       setLines(finalLines);
       linesRef.current = finalLines;
-      void persistThread(finalLines, dialogue.current, { extract: false });
+      void persistThread(finalLines, dialogue.current);
       speak(data.reply, !!data.pending);
     } catch (err: any) {
       stopVoice();
@@ -909,7 +884,7 @@ export function Assistant({
       const nextLines = [...linesRef.current, ...additions];
       setLines(nextLines);
       linesRef.current = nextLines;
-      void persistThread(nextLines, dialogue.current, { extract: false });
+      void persistThread(nextLines, dialogue.current);
     } catch (err: any) {
       setNotice(err?.message || "Could not confirm action. Check Apps before retrying.");
     } finally {
@@ -921,7 +896,7 @@ export function Assistant({
   async function extractToMemory() {
     if (demo || dialogue.current.length === 0 || memoryStatus === "saving") return;
     setMemoryStatus("saving");
-    await persistThread(linesRef.current, dialogue.current, { extract: true });
+    await persistThread(linesRef.current, dialogue.current);
   }
 
   const canVoice = demo ? speechAvailable : speechAvailable || recorderAvailable;
@@ -955,7 +930,7 @@ export function Assistant({
             {lines.length > 0 && mode === "chat" && (
               <button
                 type="button"
-                disabled={memoryStatus === "saving"}
+                disabled={memoryStatus !== "idle"}
                 onClick={() => void extractToMemory()}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-800 transition-colors duration-150 disabled:opacity-50"
               >

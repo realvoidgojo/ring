@@ -1,6 +1,6 @@
 # Ring
 
-Ring indexes saved chats for recall. Tasks, reminders and memory graph entries require an explicit request and confirmation in chat. Saving or closing a conversation never creates those items. A signed-in user can also review a proposed action before Ring uses a connected Google Workspace account.
+Ring automatically indexes each completed chat turn for recall. New chat waits for pending saves and opens a fresh session. Tasks, reminders and memory graph entries require an explicit request and confirmation in chat. Saving or closing a conversation never creates those items. A signed-in user can also review a proposed action before Ring uses a connected Google Workspace account.
 
 ## Portfolio demo
 
@@ -96,4 +96,4 @@ See [DEPLOYMENT.md](DEPLOYMENT.md) for complete step-by-step instructions coveri
 
 Ring derives preferences from short first-person statements in saved chat messages. A matching statement must occur on at least three separate UTC days within 90 days. Only the most recent twelve qualifying statements are used. Previously inferred profiles are left in storage and excluded from new recommendations. Deleting the supporting chats changes the next lookup.
 
-Search combines keyword and embedding matches from indexed chats and explicitly saved memories. Keyword fallback works on already indexed content if embedding requests fail. Free hands-free mode uses browser audio and Groq quotas. Vapi calls are optional and billed separately.
+Search combines keyword and embedding matches from indexed chats and explicitly saved memories. Keyword fallback also covers unindexed user lines if embedding requests fail. Free hands-free mode uses browser audio and Groq quotas. Vapi calls are optional and billed separately.

@@ -42,6 +42,7 @@ def upsert_conversation_chunks(user_id, conversation_id, chunks, embeddings, tag
             },
         }
         for i, (chunk, vector) in enumerate(zip(chunks, embeddings, strict=True))
+        if vector is not None
     ]
     if rows:
         DB.upsert("memory_vectors", rows)
@@ -62,6 +63,17 @@ def search_user_context(user_id, embedding, limit=5, query=""):
             SELECT jsonb_build_object('text', payload->>'summary', 'timestamp', created_at),
                    embedding, created_at
             FROM memory_vectors WHERE user_id = %s AND kind = 'node' AND payload->>'source' = 'explicit'
+            UNION ALL
+            SELECT jsonb_build_object('text', left(line, 900), 'timestamp', c.created_at,
+                                      'conversation_id', c.id), NULL::vector, c.created_at
+            FROM conversations c
+            CROSS JOIN LATERAL regexp_split_to_table(c.transcript, chr(10)) AS line
+            WHERE c.user_id = %s AND line LIKE 'You: %%'
+                AND NOT EXISTS (
+                    SELECT 1 FROM memory_vectors m WHERE m.user_id = c.user_id
+                    AND m.kind = 'chunk' AND m.payload->>'conversation_id' = c.id::text
+                    AND strpos(m.payload->>'text', line) > 0
+                )
         ), candidates AS (
             SELECT v.payload, v.created_at,
                    coalesce(1 - (v.embedding <=> %s::vector), 0) AS similarity,
@@ -73,7 +85,7 @@ def search_user_context(user_id, embedding, limit=5, query=""):
         FROM candidates WHERE similarity >= 0.45 OR lexical > 0
         ORDER BY score DESC, created_at DESC LIMIT %s
         """,
-        (str(user_id), str(user_id), _format_vector(embedding), query[:512], limit * 3),
+        (str(user_id), str(user_id), str(user_id), _format_vector(embedding), query[:512], limit * 3),
     )
     results, seen = [], set()
     for row in rows:
