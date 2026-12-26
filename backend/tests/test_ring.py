@@ -27,7 +27,8 @@ PUBLIC_API_PATHS = {
 
 
 @pytest.fixture
-def signed_in():
+def signed_in(monkeypatch):
+    monkeypatch.setattr(assistant, "get_user_profile", lambda _: {})
     app.dependency_overrides[get_current_user] = lambda: UserInfo(uid, "user@example.com")
     yield
     app.dependency_overrides.clear()
@@ -374,17 +375,21 @@ def test_conversation_autosave_patch_and_delete(signed_in):
 
     with (
         patch.object(DatabaseService, "get_by_id", return_value={**row, "user_id": str(uuid4())}),
+        patch.object(DatabaseService, "execute") as cleanup,
         patch.object(DatabaseService, "delete") as delete_mock,
     ):
         assert client.delete(f"/api/conversations/{cid}").status_code == 404
         delete_mock.assert_not_called()
+        cleanup.assert_not_called()
 
     with (
         patch.object(DatabaseService, "get_by_id", return_value=row),
+        patch.object(DatabaseService, "execute") as cleanup,
         patch.object(DatabaseService, "delete") as delete_mock,
     ):
         del_res = client.delete(f"/api/conversations/{cid}")
         assert del_res.status_code == 200
+        assert cleanup.call_args.args[1] == (str(uid), str(cid))
         assert del_res.json() == {"ok": True}
         delete_mock.assert_called_once_with("conversations", cid)
 
