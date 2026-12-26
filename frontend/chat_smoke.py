@@ -14,22 +14,18 @@ def check(browser, width):
     page = browser.new_page(viewport={"width": width, "height": 740})
     page.set_default_timeout(5000)
     page.add_init_script("""localStorage.setItem('ring_user', JSON.stringify({id:'test'}))""")
-    checks = []
+    workflow_requests = []
     attempts = []
     patches = []
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     chat = dict(id="abc", transcript="You: hello\nRing: hi", summary="Test chat",
                 messages=[dict(who="You", text="hello"), dict(who="Ring", text="hi")])
-    run = dict(goal="Workspace check", status="succeeded", created_at="2026-01-01T10:00:00Z",
-               steps=[dict(step_id="mail", action="mail_list", status="succeeded",
-                           result_summary={"count": 5})])
-
     def api(route):
         path = urlsplit(route.request.url).path
-        if path.endswith("/workflows") and route.request.method == "POST":
-            checks.append(route.request.post_data_json)
-            return route.fulfill(json=dict(run, id="3"))
+        if path.startswith("/api/workflows"):
+            workflow_requests.append(path)
+            return route.fulfill(json=[])
         if path.endswith("/stream"):
             attempts.append(route.request.post_data_json)
             if len(attempts) == 1:
@@ -48,7 +44,6 @@ def check(browser, width):
             "/api/auth/profile": {"onboarded": True},
             "/api/conversations/abc": dict(conversation=chat, indexing_status="indexed",
                                            persona_status="failed"),
-            "/api/workflows": [dict(run, id="1"), dict(run, id="2")],
         }.get(path, []))
 
     page.route("**/api/**", api)
@@ -59,18 +54,6 @@ def check(browser, width):
     button("Retry profile update").click()
     expect(button("Retry profile update")).to_have_count(0)
     assert not patches
-    button("Workspace checks").click()
-    dialog = page.get_by_role("dialog")
-    expect(dialog.get_by_text("Recent emails").first).to_be_visible()
-    expect(dialog.locator("details[open]")).to_have_count(1)
-    assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
-    button("Run check").click()
-    expect(dialog.locator("details")).to_have_count(3)
-    assert [step["action"] for step in checks[0]["steps"]] == [
-        "mail_list", "drive_search", "calendar_list"
-    ]
-    page.keyboard.press("Escape")
-    expect(dialog).to_have_count(0)
     page.get_by_role("textbox", name="Message").fill("check retry")
     button("Send").click()
     expect(page.get_by_text("Service busy")).to_be_visible()
@@ -83,6 +66,10 @@ def check(browser, width):
     assert len(patches) == 2 and patches[0] == patches[1]
     assert "check retry" in patches[1]["transcript"]
     expect(page.get_by_text("test reply", exact=True)).to_be_visible()
+    expect(button("Workspace checks")).to_have_count(0)
+    expect(button("Workflows")).to_have_count(0)
+    expect(button("Chat")).to_be_visible()
+    assert not workflow_requests, workflow_requests
     assert not errors, errors
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.close()

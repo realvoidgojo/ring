@@ -1,22 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Brain, ChevronDown, ChevronUp, ListChecks, Phone, Volume2, VolumeX } from "lucide-react";
+import { Brain, ChevronDown, ChevronUp, Phone, Volume2, VolumeX } from "lucide-react";
 import { RingVoiceButton } from "./RingVoiceButton";
 import {
   createConversation,
-  listWorkflows,
   postAuthenticated,
   reindexConversation,
   streamAssistantTurn,
   updateConversation,
-  type WorkflowView,
 } from "@/lib/api";
 import { getRealUserId } from "@/lib/user";
 import { type Line, type Proposal } from "./ToolCards";
 import { ChatMessageList } from "./assistant/ChatMessageList";
 import { ChatComposer } from "./assistant/ChatComposer";
-import { WorkflowPanel } from "./assistant/WorkflowPanel";
 import { useVoiceSession } from "./assistant/useVoiceSession";
 import { turnHistory, formatToolContext } from "@/lib/voice";
 
@@ -70,11 +67,6 @@ export function Assistant({
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => setDismissed(false), [memoryStatus, initialConversationId]);
   const [showExtracted, setShowExtracted] = useState(false);
-  const [showWorkflows, setShowWorkflows] = useState(false);
-  const [historyStatus, setHistoryStatus] = useState<"loading" | "ready" | "error">("loading");
-  const historyRequested = useRef(false);
-  const [workflows, setWorkflows] = useState<WorkflowView[]>([]);
-
   const dialogue = useRef<string[]>(initialDialogue ?? []);
   const linesRef = useRef<Line[]>(initialLines ?? []);
   const draftRef = useRef("");
@@ -281,22 +273,6 @@ export function Assistant({
     };
   }, [demo]);
 
-  useEffect(() => {
-    if (demo) return;
-    if (!showWorkflows && historyRequested.current) return;
-    if (showWorkflows) historyRequested.current = true;
-    let active = true;
-    setHistoryStatus("loading");
-    void listWorkflows(10).then((rows) => {
-      if (!active) return;
-      setWorkflows(rows);
-      setHistoryStatus("ready");
-    }).catch(() => {
-      if (active) setHistoryStatus("error");
-    });
-    return () => { active = false; };
-  }, [demo, showWorkflows]);
-
   async function decide(choice: "confirm" | "cancel") {
     if (!proposal) return;
     follow.current = true;
@@ -412,19 +388,6 @@ export function Assistant({
 
             <button
               type="button"
-              aria-haspopup="dialog"
-              onClick={() => setShowWorkflows((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-800 transition-colors duration-150"
-            >
-              <ListChecks className="h-3.5 w-3.5" />
-              Workspace checks
-              {workflows.some((w) => w.status === "awaiting_approval" || w.status === "running") && (
-                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-              )}
-            </button>
-
-            <button
-              type="button"
               onClick={voice.toggleTts}
               aria-label={voice.ttsEnabled ? "Mute spoken replies" : "Enable spoken replies"}
               title={voice.ttsEnabled ? "Mute spoken replies" : "Enable spoken replies"}
@@ -460,17 +423,6 @@ export function Assistant({
             </div>
           </div>
         </div>
-      )}
-
-      {!demo && showWorkflows && (
-        <WorkflowPanel
-          onClose={() => setShowWorkflows(false)}
-          historyStatus={historyStatus}
-          workflows={workflows}
-          onUpdated={(wf) =>
-            setWorkflows((prev) => [wf, ...prev.filter((item) => item.id !== wf.id)].slice(0, 10))
-          }
-        />
       )}
 
       {showExtracted && extractedSummary && (
