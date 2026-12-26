@@ -118,7 +118,8 @@ async function handleProxy(req: NextRequest, context: { params: Promise<{ path: 
   const upstreamReqId = upstream.headers.get("x-request-id");
   if (upstreamReqId) outHeaders.set("X-Request-ID", upstreamReqId);
 
-  const rawBody = await upstream.arrayBuffer();
+  // Fetch forbids even a zero-length ArrayBuffer for no-body statuses.
+  const rawBody = [204, 205, 304].includes(upstream.status) ? null : await upstream.arrayBuffer();
   const res = new NextResponse(rawBody, { status: upstream.status, headers: outHeaders });
   if (upstream.status === 401 && cookieToken) {
     res.cookies.delete(COOKIE_NAME);
