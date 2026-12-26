@@ -5,6 +5,8 @@ from dataclasses import dataclass
 import json
 from typing import Any, AsyncIterator
 
+from groq import RateLimitError
+
 from app.core.config import settings
 from app.services.assistant.registry import (
     ToolValidationError,
@@ -232,15 +234,24 @@ class GroqAssistantAdapter:
         self._get_client = get_client_fn
         self._model = model or settings.reasoning_llm_model
 
-    async def complete_turn(self, messages: list[dict[str, Any]]) -> ProviderTurn:
-        response = await self._get_client().chat.completions.create(
-            model=self._model,
-            temperature=0.3,
-            max_tokens=4096,
-            tools=openai_tools(),
-            tool_choice="auto",
-            messages=messages,
+    async def _request(self, messages: list[dict[str, Any]], *, stream: bool = False):
+        options = dict(
+            temperature=0.3, max_tokens=4096, tools=openai_tools(),
+            tool_choice="auto", messages=messages,
         )
+        if stream:
+            options["stream"] = True
+        create = self._get_client().chat.completions.create
+        try:
+            return await create(model=self._model, **options)
+        except RateLimitError:
+            # Only switch before any output or tool execution. Never replay a partial stream.
+            if self._model != settings.reasoning_llm_model or self._model == settings.fast_llm_model:
+                raise
+            return await create(model=settings.fast_llm_model, **options)
+
+    async def complete_turn(self, messages: list[dict[str, Any]]) -> ProviderTurn:
+        response = await self._request(messages)
         msg = response.choices[0].message
         content = msg.content if isinstance(msg.content, str) else ""
         calls = _extract_tool_calls(msg)
@@ -251,15 +262,7 @@ class GroqAssistantAdapter:
         return ProviderTurn(reply=content, tool_call=_parse_tool_call_entry(calls[0]))
 
     async def stream_turn(self, messages: list[dict[str, Any]]) -> AsyncIterator[ProviderDelta]:
-        stream = await self._get_client().chat.completions.create(
-            model=self._model,
-            temperature=0.3,
-            max_tokens=4096,
-            tools=openai_tools(),
-            tool_choice="auto",
-            stream=True,
-            messages=messages,
-        )
+        stream = await self._request(messages, stream=True)
         reply_parts: list[str] = []
         buffered_calls: dict[int, dict[str, Any]] = {}
 

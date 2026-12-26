@@ -216,8 +216,8 @@ async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
             history = [*history, server_tool_context(res["action"], res["result"])]
     except (MalformedToolCallError, ToolValidationError, ValueError, ValidationError):
         raise HTTPException(422, "Please rephrase that request")
-    except GroqAPIError:
-        logger.exception("Groq API error in turn")
+    except GroqAPIError as exc:
+        logger.warning("Groq turn failed (%s)", type(exc).__name__)
         raise HTTPException(503, "Assistant unavailable. Try again later.")
     except HTTPException:
         raise
@@ -296,8 +296,8 @@ async def turn_stream(body: Turn, user_id: UUID = Depends(get_current_user_id)):
             yield sse("done", attach_results({"reply": "Here’s what I found."}, steps))
         except (MalformedToolCallError, ToolValidationError, ValueError, ValidationError):
             yield sse("error", {"detail": "Please rephrase that request"})
-        except GroqAPIError:
-            logger.exception("Groq API error in streaming turn")
+        except GroqAPIError as exc:
+            logger.warning("Groq stream failed (%s)", type(exc).__name__)
             yield sse("error", {"detail": "Assistant unavailable. Try again later."})
         except HTTPException as exc:
             yield sse("error", {"detail": str(exc.detail)})
