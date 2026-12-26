@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 import uuid
 
@@ -15,6 +16,7 @@ from app.schemas.conversations import (
 from app.services.conversation_pipeline import (
     create_conversation,
     process_conversation,
+    refresh_user_persona,
     summarize_transcript,
 )
 
@@ -44,12 +46,15 @@ async def create_conversation_endpoint(
             ai_error_type=None,
         )
 
-    extracted = await process_conversation(
-        user_id,
-        uuid.UUID(conversation["id"]),
-        payload.transcript,
-        payload.tags,
-        timezone_str=payload.timezone or "UTC",
+    extracted, _ = await asyncio.gather(
+        process_conversation(
+            user_id,
+            uuid.UUID(conversation["id"]),
+            payload.transcript,
+            payload.tags,
+            timezone_str=payload.timezone or "UTC",
+        ),
+        refresh_user_persona(user_id, payload.transcript),
     )
 
     from app.services.vector_store import get_memory_nodes_by_conversation
@@ -143,12 +148,15 @@ async def update_conversation(
         )
 
     transcript_for_ai = payload.transcript or existing["transcript"]
-    extracted = await process_conversation(
-        user_id,
-        conversation_id,
-        transcript_for_ai,
-        payload.tags or existing.get("tags"),
-        timezone_str=payload.timezone or "UTC",
+    extracted, _ = await asyncio.gather(
+        process_conversation(
+            user_id,
+            conversation_id,
+            transcript_for_ai,
+            payload.tags or existing.get("tags"),
+            timezone_str=payload.timezone or "UTC",
+        ),
+        refresh_user_persona(user_id, transcript_for_ai),
     )
     from app.services.vector_store import get_memory_nodes_by_conversation
     memory_nodes = get_memory_nodes_by_conversation(user_id, str(conversation_id))

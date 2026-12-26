@@ -102,9 +102,50 @@ def search_user_context(user_id, embedding, limit=5, query=""):
     return results
 
 
+def _merge_unique(*groups: Any, limit: int = 12) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for group in groups:
+        if not isinstance(group, list):
+            continue
+        for item in group:
+            text = str(item or "").strip()
+            key = text.lower()
+            if text and key not in seen:
+                seen.add(key)
+                merged.append(text[:140])
+                if len(merged) >= limit:
+                    return merged
+    return merged
+
+
 def get_user_profile(user_id):
-    # Count independent first-person statements only, never assistant or tool text.
-    rows = DB.query(
+    uid = str(user_id)
+    user_rows = DB.query("SELECT display_name, email FROM users WHERE id = %s", (uid,)) or []
+    user_row = user_rows[0] if user_rows and isinstance(user_rows[0], dict) else {}
+
+    profile_rows = DB.query("SELECT profile FROM memory_profiles WHERE user_id = %s", (uid,)) or []
+    stored = (
+        profile_rows[0].get("profile")
+        if profile_rows and isinstance(profile_rows[0], dict) and isinstance(profile_rows[0].get("profile"), dict)
+        else {}
+    )
+
+    node_rows = DB.query(
+        """
+        SELECT payload->>'summary' AS summary,
+               payload->>'node_type' AS node_type,
+               payload->>'name' AS name
+        FROM memory_vectors
+        WHERE user_id = %s AND kind = 'node'
+        ORDER BY created_at DESC
+        LIMIT 20
+        """,
+        (uid,),
+    ) or []
+
+    # Preserve strict repeated explicit first-person preferences alongside learned persona.
+    pref_rows = DB.query(
         """
         SELECT lower(trim(trailing '.! ' FROM trim(msg->>'text'))) AS preference
         FROM conversations c CROSS JOIN LATERAL jsonb_array_elements(
@@ -115,10 +156,69 @@ def get_user_profile(user_id):
           AND c.created_at >= now() - interval '90 days'
         GROUP BY 1 HAVING count(DISTINCT (c.created_at AT TIME ZONE 'UTC')::date) >= 3
         ORDER BY max(c.created_at) DESC LIMIT 12
-        """, (str(user_id),)
-    )
-    return {"people": [], "projects": [], "topics": [],
-            "preferences": [row["preference"] for row in rows]}
+        """,
+        (uid,),
+    ) or []
+
+    chat_rows = DB.query(
+        """
+        SELECT left(coalesce(nullif(summary, ''), transcript), 220) AS summary,
+               updated_at
+        FROM conversations
+        WHERE user_id = %s AND coalesce(nullif(summary, ''), transcript) <> ''
+        ORDER BY updated_at DESC, created_at DESC
+        LIMIT 6
+        """,
+        (uid,),
+    ) or []
+
+    node_facts, node_people, node_projects, node_topics = [], [], [], []
+    for row in node_rows:
+        if not isinstance(row, dict):
+            continue
+        summary = (row.get("summary") or row.get("name") or "").strip()
+        if not summary:
+            continue
+        kind = str(row.get("node_type") or "").upper()
+        if kind == "PERSON":
+            node_people.append(summary)
+        elif kind in {"PROJECT"}:
+            node_projects.append(summary)
+        elif kind in {"TOPIC"}:
+            node_topics.append(summary)
+        else:
+            node_facts.append(summary)
+
+    topics = _merge_unique(stored.get("topics"), stored.get("recurring_topics"), node_topics)
+    recent_chats = []
+    for row in chat_rows:
+        if not isinstance(row, dict):
+            continue
+        summary = str(row.get("summary") or "").strip()
+        if not summary:
+            continue
+        updated_at = row.get("updated_at")
+        recent_chats.append(
+            {
+                "summary": summary,
+                "date": updated_at.isoformat() if hasattr(updated_at, "isoformat") else str(updated_at or ""),
+            }
+        )
+
+    return {
+        "name": str(user_row.get("display_name") or "").strip(),
+        "email": str(user_row.get("email") or "").strip(),
+        "facts": _merge_unique(stored.get("facts"), node_facts),
+        "preferences": _merge_unique(
+            stored.get("preferences"),
+            [row.get("preference") for row in pref_rows if isinstance(row, dict) and row.get("preference")],
+        ),
+        "people": _merge_unique(stored.get("people"), node_people),
+        "projects": _merge_unique(stored.get("projects"), node_projects),
+        "topics": topics,
+        "recurring_topics": topics,
+        "recent_chats": recent_chats,
+    }
 
 
 def upsert_user_profile(user_id, profile):

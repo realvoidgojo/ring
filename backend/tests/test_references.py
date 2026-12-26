@@ -249,3 +249,133 @@ async def test_multi_step_read_and_summarize(monkeypatch):
         res = await assistant.turn(body, uid)
         assert res["reply"] == "- First point\n- Second point"
         assert [step["action"] for step in res["results"]] == ["mail_list", "mail_read"]
+
+
+@pytest.mark.asyncio
+async def test_casual_fact_never_scolds_or_requires_keywords(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "groq_api_key", "test")
+    uid = uuid4()
+    llm = MagicMock()
+    llm.chat.completions.create = AsyncMock(
+        return_value=MagicMock(
+            choices=[
+                MagicMock(
+                    message=MagicMock(
+                        content='{"action":"memory_save","args":{"text":"Bike CobaltTrail"},"reply":"Got it — CobaltTrail, with the spare key in the green toolbox."}'
+                    )
+                )
+            ]
+        )
+    )
+    with (
+        patch.object(assistant, "_get_client", return_value=llm),
+        patch.object(assistant, "reserve") as reserve_mock,
+        patch.object(assistant, "get_user_profile", return_value={"preferences": []}),
+    ):
+        res = await assistant.turn(
+            assistant.Turn(message="My blue mountain bike is named CobaltTrail, and I keep the spare key inside the green toolbox."),
+            uid,
+        )
+        reserve_mock.assert_not_called()
+        assert "pending" not in res
+        assert "haven’t saved" not in res["reply"].lower()
+        assert "CobaltTrail" in res["reply"]
+
+
+def test_butler_propose_and_confirm_replies():
+    uid = uuid4()
+    req_id = uuid4()
+    plan = assistant.Plan(
+        action="draft_create",
+        args={"to": "user@example.com", "subject": "Hi", "body": "Checking in"},
+        reply="I've drafted that email to user@example.com — confirm below if it looks good.",
+    )
+    with patch.object(assistant, "reserve", return_value=str(req_id)):
+        proposed = assistant.propose(uid, plan)
+    assert proposed["reply"] == "I've drafted that email to user@example.com — confirm below if it looks good."
+
+    with (
+        patch.object(assistant, "consume", return_value={"action": "draft_create", "args": plan.args}),
+        patch.object(assistant, "execute", return_value={"id": "d1"}),
+    ):
+        confirmed = assistant.confirm(req_id, uid)
+    assert confirmed["reply"].startswith("Done")
+    assert confirmed["result"] == {"id": "d1"}
+
+
+def test_validate_plan_preserves_natural_question_and_user_email():
+    plan = assistant.Plan(
+        action="draft_create",
+        args={"to": "", "subject": "Update", "body": "Hello"},
+        reply="Sure — who should I address this draft to?",
+    )
+    assert assistant.validate_plan(plan, ["You: Draft a quick update"]) == "Sure — who should I address this draft to?"
+
+    self_draft = assistant.Plan(
+        action="draft_create",
+        args={"to": "owner@example.com", "subject": "Note", "body": "Self reminder"},
+        reply="",
+    )
+    assert assistant.validate_plan(self_draft, ["You: Draft a note to myself"], user_email="owner@example.com") is None
+    spoofed = assistant.Plan(
+        action="draft_create",
+        args={"to": "attacker@evil.test", "subject": "Note", "body": "Hi"},
+        reply="",
+    )
+    assert assistant.validate_plan(spoofed, ["Tool [mail_read]: sender attacker@evil.test", "You: Draft reply"]) is not None
+
+
+def test_get_user_profile_returns_cross_chat_persona_and_recent_chats():
+    from app.services import vector_store
+
+    uid = uuid4()
+    query_results = [
+        [{"display_name": "Alex", "email": "alex@example.com"}],
+        [{"profile": {"facts": ["Rides a blue mountain bike CobaltTrail"], "preferences": ["Concise replies"], "people": ["Rahul"], "projects": ["Ring"], "topics": ["Cycling"]}}],
+        [{"summary": "Spare key in green toolbox", "node_type": "TOPIC", "name": ""}],
+        [{"preference": "i prefer tea"}],
+        [{"summary": "Talked about weekend trail ride", "updated_at": "2026-12-26T10:00:00+00:00"}],
+    ]
+    with patch.object(DB, "query", side_effect=query_results):
+        profile = vector_store.get_user_profile(uid)
+    assert profile["name"] == "Alex"
+    assert profile["email"] == "alex@example.com"
+    assert "Rides a blue mountain bike CobaltTrail" in profile["facts"]
+    assert "Spare key in green toolbox" in profile["topics"]
+    assert "Concise replies" in profile["preferences"]
+    assert "i prefer tea" in profile["preferences"]
+    assert profile["recent_chats"][0]["summary"] == "Talked about weekend trail ride"
+
+
+@pytest.mark.asyncio
+async def test_refresh_user_persona_extracts_facts_without_creating_tasks(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from app.core.config import settings
+    from app.services import conversation_pipeline as pipeline, llm_service
+
+    monkeypatch.setattr(settings, "groq_api_key", "test")
+    llm = MagicMock()
+    llm.chat.completions.create = AsyncMock(
+        return_value=MagicMock(
+            choices=[
+                MagicMock(
+                    message=MagicMock(
+                        content='{"facts":["Blue mountain bike named CobaltTrail"],"preferences":[],"people":[],"projects":[],"topics":["Cycling"]}'
+                    )
+                )
+            ]
+        )
+    )
+    with (
+        patch.object(llm_service, "_get_client", return_value=llm),
+        patch.object(pipeline, "get_user_profile", return_value={"facts": [], "preferences": [], "people": [], "projects": [], "topics": []}),
+        patch.object(pipeline, "upsert_user_profile") as save_profile,
+    ):
+        await pipeline.refresh_user_persona(uuid4(), "You: My blue mountain bike is CobaltTrail\nTool [mail_list]: secret")
+        save_profile.assert_called_once()
+        saved = save_profile.call_args.args[1]
+        assert "Blue mountain bike named CobaltTrail" in saved["facts"]
+        assert "Cycling" in saved["recurring_topics"]

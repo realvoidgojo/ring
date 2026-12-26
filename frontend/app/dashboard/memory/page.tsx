@@ -66,7 +66,7 @@ export default function MemoryPage() {
 
   const facts = memory.profile?.facts || [];
   const preferences = memory.profile?.preferences || [];
-  const topics = memory.profile?.recurring_topics || [];
+  const topics = memory.profile?.recurring_topics || memory.profile?.topics || [];
   const people = memory.profile?.people || [];
 
   return (

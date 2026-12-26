@@ -877,9 +877,14 @@ export function Assistant({
         window.dispatchEvent(new CustomEvent("ring:action-completed", { detail: { action: executedAction } }));
       }
       const saved: Record<string, string> = {
-        task_create: "Task added.", reminder_create: "Reminder set.", memory_save: "Saved to memory.",
+        task_create: "Done — added to your tasks.",
+        reminder_create: "Done — your reminder is set.",
+        memory_save: "Done — saved that to your memory.",
       };
-      const statusText = choice === "cancel" ? "Cancelled." : saved[executedAction] ?? "Completed.";
+      const statusText =
+        choice === "cancel"
+          ? "No problem — cancelled."
+          : data.reply || saved[executedAction] || "Done.";
       const additions: Line[] = [{ who: "Ring", text: statusText }];
       dialogue.current.push("Ring: " + statusText);
       if (!saved[executedAction] && data.result !== undefined && data.result !== null) {

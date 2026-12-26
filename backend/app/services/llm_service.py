@@ -82,3 +82,37 @@ async def process_full_conversation(transcript: str, existing_profile: dict, tim
         return _parse_json(response.choices[0].message.content)
     except Exception:
         raise
+
+
+async def extract_user_persona(you_messages: list[str], existing_profile: dict[str, Any]) -> dict[str, list[str]]:
+    clean_lines = [line.strip() for line in you_messages if line and line.strip()]
+    if not clean_lines:
+        return {}
+    snapshot = {
+        key: list(existing_profile.get(key) or [])[:12]
+        for key in ("facts", "preferences", "people", "projects", "topics")
+    }
+    prompt = (
+        "Update the user's long-term personal butler profile using ONLY what the user explicitly said below.\n"
+        "Rules:\n"
+        "- Extract personal facts (items owned, names of pets/bikes/places, where keys/things are kept, roles), "
+        "communication/lifestyle preferences, named people and relationships, ongoing projects, and recurring topics.\n"
+        "- NEVER create tasks, reminders, or transient tool/email requests.\n"
+        "- Keep existing accurate entries unless corrected by the user; merge concisely (max 12 per list, under 120 chars each).\n"
+        "- Output valid JSON only with keys: facts, preferences, people, projects, topics.\n"
+        f"Existing profile: {json.dumps(snapshot, ensure_ascii=False)}\n"
+        "User messages:\n" + "\n".join(f"- {line[:400]}" for line in clean_lines[-20:])
+    )
+    client = _get_client()
+    response = await client.chat.completions.create(
+        model=settings.fast_llm_model,
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.1,
+        max_tokens=700,
+        response_format={"type": "json_object"},
+    )
+    parsed = _parse_json(response.choices[0].message.content)
+    return {
+        key: [str(item).strip()[:140] for item in (parsed.get(key) or []) if str(item).strip()][:12]
+        for key in ("facts", "preferences", "people", "projects", "topics")
+    }

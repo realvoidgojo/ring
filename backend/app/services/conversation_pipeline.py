@@ -2,10 +2,55 @@ from __future__ import annotations
 
 import uuid
 from starlette.concurrency import run_in_threadpool
+from app.core.config import settings
 from app.services.db import DatabaseService as DB
 from app.services.chunking import chunk_transcript
 from app.services.embeddings import embed_text
-from app.services.vector_store import upsert_conversation_chunks
+from app.services.llm_service import extract_user_persona
+from app.services.vector_store import (
+    _merge_unique,
+    get_user_profile,
+    upsert_conversation_chunks,
+    upsert_user_profile,
+)
+
+
+def _user_only_lines(transcript: str) -> list[str]:
+    lines: list[str] = []
+    for raw in transcript.splitlines():
+        line = raw.strip()
+        if not line.startswith("You:"):
+            continue
+        text = line[4:].strip()
+        if not text or ("reference:" in text and text.startswith("Read ")):
+            continue
+        lines.append(text)
+    return lines
+
+
+async def refresh_user_persona(user_id: uuid.UUID, transcript: str) -> None:
+    if not settings.groq_api_key:
+        return
+    you_lines = _user_only_lines(transcript)
+    if not you_lines:
+        return
+    try:
+        existing = await run_in_threadpool(get_user_profile, user_id)
+        extracted = await extract_user_persona(you_lines, existing)
+        if not extracted:
+            return
+        topics = _merge_unique(existing.get("topics"), extracted.get("topics"))
+        merged = {
+            "facts": _merge_unique(existing.get("facts"), extracted.get("facts")),
+            "preferences": _merge_unique(existing.get("preferences"), extracted.get("preferences")),
+            "people": _merge_unique(existing.get("people"), extracted.get("people")),
+            "projects": _merge_unique(existing.get("projects"), extracted.get("projects")),
+            "topics": topics,
+            "recurring_topics": topics,
+        }
+        await run_in_threadpool(upsert_user_profile, user_id, merged)
+    except Exception:
+        return
 
 
 def index_transcript(user_id, conversation_id, transcript, tags):
