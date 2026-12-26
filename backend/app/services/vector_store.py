@@ -83,13 +83,16 @@ def search_user_context(user_id, embedding, limit=5, query=""):
             FROM evidence v
         )
         SELECT payload, similarity + least(lexical * 3, 0.5) AS score
-        FROM candidates WHERE similarity >= 0.45 OR lexical > 0
+        FROM candidates WHERE similarity >= 0.58 OR lexical > 0
         ORDER BY score DESC, created_at DESC LIMIT %s
         """,
         (str(user_id), str(user_id), str(user_id), _format_vector(embedding), query[:512], limit * 3),
     )
     results, seen = [], set()
+    top_score = rows[0]["score"] if rows else 0
     for row in rows:
+        if top_score >= 0.65 and row["score"] < top_score - 0.15:
+            continue
         key = " ".join(row["payload"]["text"].casefold().split())
         if key and key not in seen:
             seen.add(key)

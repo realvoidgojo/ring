@@ -197,6 +197,19 @@ async def test_memory_fallback_runs_when_model_skips_search(monkeypatch):
         assert res["action"] == "memory_search"
 
 
+def test_memory_search_drops_weak_tail_noise():
+    uid = uuid4()
+    rows = [
+        {"payload": {"text": "You: Spare key in green toolbox"}, "score": 0.82},
+        {"payload": {"text": "You: Draft email to someone"}, "score": 0.50},
+        {"payload": {"text": "You: Another old chat"}, "score": 0.49},
+    ]
+    with patch.object(DB, "query", return_value=rows):
+        out = search_user_context(uid, [0.1] * 768, limit=5, query="spare key")
+        assert len(out) == 1
+        assert "green toolbox" in out[0]["text"]
+
+
 @pytest.mark.asyncio
 async def test_multi_step_read_and_summarize(monkeypatch):
     from unittest.mock import AsyncMock, MagicMock

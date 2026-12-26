@@ -199,6 +199,57 @@ function formatEventTime(slot: { dateTime?: string; date?: string } | undefined)
     : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+function MemorySourcesCard({ items }: { items: any[] }) {
+  const [open, setOpen] = useState(false);
+  const cleanMemory = (raw: unknown) => {
+    const filtered = String(raw || "")
+      .split(/\r?\n/)
+      .filter((ln) => !ln.startsWith("Tool [") && !/^You: Read .* reference: /.test(ln))
+      .join("\n")
+      .trim();
+    return sanitizeEmailBody(filtered || String(raw || ""));
+  };
+
+  const cleanedItems = items
+    .map((m) => ({ ...m, excerpt: cleanMemory(m?.text) }))
+    .filter((m) => m.excerpt);
+
+  if (cleanedItems.length === 0) return null;
+
+  return (
+    <div className="w-full">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/60 px-2.5 py-1 text-xs text-zinc-400 hover:border-zinc-700 hover:text-zinc-200 transition-colors duration-150"
+      >
+        <Brain className="h-3.5 w-3.5 text-ringaccent" />
+        {open ? `Hide memory sources (${cleanedItems.length})` : `Memory sources (${cleanedItems.length})`}
+      </button>
+
+      {open && (
+        <div className="mt-2 divide-y divide-zinc-800 rounded-xl border border-zinc-800 bg-zinc-900/50 px-3.5">
+          {cleanedItems.map((m: any, idx: number) => {
+            const clipped = m.excerpt.length > 360 ? `${m.excerpt.slice(0, 360).trim()}…` : m.excerpt;
+            return (
+              <div key={idx} className="py-3 space-y-1">
+                {typeof m.score === "number" && (
+                  <span className="text-[11px] font-medium text-ringaccent">
+                    {Math.round(m.score * 100)}% match
+                  </span>
+                )}
+                <p className="text-xs text-zinc-300 whitespace-pre-wrap break-words leading-relaxed">
+                  {renderTextWithShortLinks(clipped)}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ToolResultCard({
   action,
   data,
@@ -378,42 +429,7 @@ export function ToolResultCard({
     }
 
     if (action === "memory_search" && Array.isArray(data)) {
-      const cleanMemory = (raw: unknown) => {
-        const filtered = String(raw || "")
-          .split(/\r?\n/)
-          .filter((ln) => !ln.startsWith("Tool [") && !/^You: Read .* reference: /.test(ln))
-          .join("\n")
-          .trim();
-        return sanitizeEmailBody(filtered || String(raw || ""));
-      };
-      if (data.length === 0) return <p className="text-xs text-zinc-400">No matching memories found.</p>;
-      return (
-        <div className="divide-y divide-zinc-800">
-          {data.map((m: any, idx: number) => {
-            const excerpt = cleanMemory(m.text);
-            if (!excerpt) return null;
-            const clipped = excerpt.length > 360 ? `${excerpt.slice(0, 360).trim()}…` : excerpt;
-            return (
-              <div key={idx} className="py-3 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs text-ringaccent font-medium">
-                    <Brain className="h-3.5 w-3.5" />
-                    Memory
-                  </div>
-                  {typeof m.score === "number" && (
-                    <span className="rounded-full bg-ringaccent/10 px-2 py-0.5 text-xs text-ringaccent">
-                      {Math.round(m.score * 100)}% match
-                    </span>
-                  )}
-                </div>
-                <p className="text-sm text-zinc-200 whitespace-pre-wrap break-words leading-relaxed">
-                  {renderTextWithShortLinks(clipped)}
-                </p>
-              </div>
-            );
-          })}
-        </div>
-      );
+      return <MemorySourcesCard items={data} />;
     }
 
     return (
