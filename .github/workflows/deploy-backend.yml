@@ -84,6 +84,7 @@ jobs:
         run: |
           SECRETS="DATABASE_URL=ring-database-url:latest,AUTH_SECRET=ring-auth-secret:latest"
           for pair in \
+            "TOKEN_ENCRYPTION_KEY=ring-token-encryption-key" \
             "GROQ_API_KEY=ring-groq" \
             "GEMINI_API_KEY=ring-gemini" \
             "GOOGLE_CLIENT_ID=ring-google-client-id" \

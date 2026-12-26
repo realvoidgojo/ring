@@ -180,7 +180,15 @@ class DatabaseService:
             existing = cls.get_by_id(table, id_val, id_col)
             return QueryResult(data=[existing] if existing else [])
 
-        cols = [_validate_column(table, k) for k in data.keys()]
+        payload = dict(data)
+        if table == "google_tokens":
+            from app.core.crypto import encrypt_token
+
+            for field in ("access_token", "refresh_token"):
+                if field in payload and payload[field] is not None:
+                    payload[field] = encrypt_token(str(payload[field]))
+
+        cols = [_validate_column(table, k) for k in payload.keys()]
         assignments = sql.SQL(", ").join(
             sql.SQL("{col} = %s::vector" if c in _VECTOR_COLUMNS else "{col} = %s").format(
                 col=sql.Identifier(c)
@@ -192,7 +200,7 @@ class DatabaseService:
             assignments=assignments,
             id_col=sql.Identifier(id_col),
         )
-        params = tuple(_encode_value(c, data[c]) for c in cols) + (_encode_value(id_col, id_val),)
+        params = tuple(_encode_value(c, payload[c]) for c in cols) + (_encode_value(id_col, id_val),)
         rows = cls.query(stmt, params)
         return QueryResult(data=rows)
 
@@ -239,8 +247,23 @@ class DatabaseService:
 
     @classmethod
     def sync_google_token(cls, user_id: str, data: dict[str, Any]) -> QueryResult:
-        return cls.upsert("google_tokens", {"user_id": user_id, **data})
+        from app.core.crypto import encrypt_token
+
+        payload = dict(data)
+        for field in ("access_token", "refresh_token"):
+            if field in payload and payload[field] is not None:
+                payload[field] = encrypt_token(str(payload[field]))
+        return cls.upsert("google_tokens", {"user_id": user_id, **payload})
 
     @classmethod
     def get_google_token(cls, user_id: str) -> dict[str, Any] | None:
-        return cls.get_by_id("google_tokens", user_id, "user_id")
+        from app.core.crypto import decrypt_token
+
+        row = cls.get_by_id("google_tokens", user_id, "user_id")
+        if not row:
+            return None
+        out = dict(row)
+        for field in ("access_token", "refresh_token"):
+            if out.get(field) is not None:
+                out[field] = decrypt_token(str(out[field]))
+        return out

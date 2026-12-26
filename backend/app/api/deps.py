@@ -4,14 +4,14 @@ from datetime import datetime, timedelta, timezone
 import logging
 import uuid
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
 
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
-security = HTTPBearer()
+security = HTTPBearer(auto_error=False)
 
 TOKEN_ISSUER = "ring-api"
 TOKEN_AUDIENCE = "ring-app"
@@ -39,18 +39,20 @@ def create_access_token(user_id: uuid.UUID, email: str | None = None) -> str:
 
 
 def get_current_user(
-    auth: HTTPAuthorizationCredentials = Depends(security),
+    request: Request,
+    auth: HTTPAuthorizationCredentials | None = Depends(security),
 ) -> UserInfo:
-    """Strictly verifies the Ring HS256 session JWT and returns UserInfo."""
-    if not auth or not auth.credentials:
-        raise HTTPException(status_code=401, detail="Authorization header missing")
+    """Verify Ring HS256 JWT from Authorization header or HttpOnly session cookie."""
+    token = auth.credentials if auth and auth.credentials else request.cookies.get(settings.session_cookie_name)
+    if not token:
+        raise HTTPException(status_code=401, detail="Authorization missing")
 
     if not settings.auth_secret:
         raise HTTPException(status_code=503, detail="Authentication unavailable")
 
     try:
         claims = jwt.decode(
-            auth.credentials,
+            token,
             settings.auth_secret,
             algorithms=["HS256"],
             audience=TOKEN_AUDIENCE,

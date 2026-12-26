@@ -153,9 +153,7 @@ class GoogleService:
 
                 from app.services.db import DatabaseService as DB
 
-                DB.update(
-                    "google_tokens", str(self.user_id), update_data, "user_id"
-                )
+                DB.sync_google_token(str(self.user_id), update_data)
             except Exception:
                 logger.warning("Google authorization expired")
                 return None

@@ -1,44 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ArrowUp,
-  AudioLines,
-  Brain,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Mic,
-  Phone,
-  Square,
-  Volume2,
-  VolumeX,
-  X,
-} from "lucide-react";
+import { Brain, ChevronDown, ChevronUp, Phone, Volume2, VolumeX } from "lucide-react";
 import { RingVoiceButton } from "./RingVoiceButton";
 import {
   createConversation,
   postAuthenticated,
   streamAssistantTurn,
-  transcribeAudio,
   updateConversation,
 } from "@/lib/api";
 import { getRealUserId } from "@/lib/user";
-import {
-  ActionReview,
-  ToolResultCard,
-  type Line,
-  type Proposal,
-} from "./ToolCards";
-import { MarkdownText } from "./MarkdownText";
-import { turnHistory, createEndpointDetector, formatToolContext } from "@/lib/voice";
-
-const QUICK_PROMPTS = [
-  "Check recent emails",
-  "What is on my calendar?",
-  "Search my memory",
-  "Draft an email",
-];
+import { type Line, type Proposal } from "./ToolCards";
+import { ChatMessageList } from "./assistant/ChatMessageList";
+import { ChatComposer } from "./assistant/ChatComposer";
+import { useVoiceSession } from "./assistant/useVoiceSession";
+import { turnHistory, formatToolContext } from "@/lib/voice";
 
 type ExtractedSummary = {
   tasks: Array<{ id: string; title: string; status: string }>;
@@ -67,36 +43,16 @@ export function Assistant({
   const [lines, setLines] = useState<Line[]>(initialLines ?? []);
   const [draft, setDraft] = useState("");
   const [proposal, setProposal] = useState<Proposal>();
-  const [voicePhase, setVoicePhase] = useState("");
-  const [dictating, setDictating] = useState<"idle" | "listening" | "finishing">("idle");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [ttsEnabled, setTtsEnabled] = useState(true);
-  const [speechAvailable, setSpeechAvailable] = useState(false);
-  const [recorderAvailable, setRecorderAvailable] = useState(false);
-  const [micLevel, setMicLevel] = useState(0);
   const [demoDraft, setDemoDraft] = useState("");
   const [conversationId, setConversationId] = useState<string | undefined>(initialConversationId);
   const [memoryStatus, setMemoryStatus] = useState<"idle" | "saving" | "saved">("idle");
   const [showExtracted, setShowExtracted] = useState(false);
 
-  const activeVoice = useRef(false);
-  const voiceSession = useRef(0);
-  const dictateSession = useRef(0);
-  const muted = useRef(false);
-  const mic = useRef<any>(undefined);
-  const dictateRec = useRef<any>(undefined);
-  const mediaRecorder = useRef<MediaRecorder | null>(null);
-  const mediaStream = useRef<MediaStream | null>(null);
-  const audioCtx = useRef<AudioContext | null>(null);
-  const meterTimer = useRef<number | undefined>(undefined);
-  const previewTimer = useRef<number | undefined>(undefined);
-  const previewAbort = useRef<AbortController | null>(null);
-  const peakAudio = useRef(0);
-  const audioChunks = useRef<Blob[]>([]);
-  const baseDraftRef = useRef("");
   const dialogue = useRef<string[]>(initialDialogue ?? []);
   const linesRef = useRef<Line[]>(initialLines ?? []);
+  const draftRef = useRef("");
   const conversationIdRef = useRef<string | undefined>(initialConversationId);
   const pendingSave = useRef(Promise.resolve(true));
   const mounted = useRef(true);
@@ -104,10 +60,19 @@ export function Assistant({
   const log = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
+  const voiceRef = useRef<ReturnType<typeof useVoiceSession> | null>(null);
 
   useEffect(() => {
     linesRef.current = lines;
   }, [lines]);
+
+  useEffect(() => {
+    draftRef.current = draft;
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [draft]);
 
   useEffect(() => {
     conversationIdRef.current = initialConversationId;
@@ -120,739 +85,182 @@ export function Assistant({
     setMemoryStatus("idle");
   }, [initialConversationId, initialLines, initialDialogue]);
 
-  // Auto-resize composer textarea smoothly
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-  }, [draft]);
-
-  const stopMediaHardware = useCallback(() => {
-    if (meterTimer.current) window.clearInterval(meterTimer.current);
-    if (previewTimer.current) window.clearInterval(previewTimer.current);
-    meterTimer.current = undefined;
-    previewTimer.current = undefined;
-    previewAbort.current?.abort();
-    previewAbort.current = null;
-    setMicLevel(0);
-    audioCtx.current?.close().catch(() => {});
-    audioCtx.current = null;
-    mediaStream.current?.getTracks().forEach((t) => t.stop());
-    mediaStream.current = null;
-    mediaRecorder.current = null;
-    audioChunks.current = [];
-  }, []);
-
-  const stopDictation = useCallback(
-    (restoreDraft = false) => {
-      dictateSession.current++;
-      try {
-        dictateRec.current?.abort();
-      } catch {
-        /* Ignore abort error if already stopped. */
-      }
-      dictateRec.current = undefined;
-      if (mediaRecorder.current && mediaRecorder.current.state !== "inactive") {
-        mediaRecorder.current.onstop = null;
-        mediaRecorder.current.stop();
-      }
-      stopMediaHardware();
-      setDictating("idle");
-      if (restoreDraft) {
-        setDraft(baseDraftRef.current);
-      }
-    },
-    [stopMediaHardware]
-  );
-
-  const stopVoice = useCallback(() => {
-    activeVoice.current = false;
-    voiceSession.current++;
-    try {
-      mic.current?.abort();
-    } catch {
-      /* Ignore abort error. */
-    }
-    mic.current = undefined;
-    if (mediaRecorder.current && mediaRecorder.current.state !== "inactive") {
-      mediaRecorder.current.onstop = null;
-      mediaRecorder.current.stop();
-    }
-    stopMediaHardware();
-    window.speechSynthesis?.cancel();
-    setVoicePhase("");
-  }, [stopMediaHardware]);
-
-  useEffect(() => {
-    const hasRecognition = Boolean(
-      typeof window !== "undefined" &&
-        ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition)
-    );
-    const hasMediaRecorder = Boolean(
-      typeof navigator !== "undefined" &&
-        navigator.mediaDevices &&
-        typeof MediaRecorder !== "undefined"
-    );
-    setSpeechAvailable(hasRecognition);
-    setRecorderAvailable(hasMediaRecorder);
-
-    mounted.current = true;
-    const handleNewChat = (event: Event) => {
-      event.preventDefault();
-      stopVoice();
-      stopDictation(false);
-      // A clean document also clears the route cached by history.replaceState.
-      void pendingSave.current.then((saved) => {
-        if (saved || window.confirm("This chat hasn’t saved. Leave without saving?")) {
-          window.location.assign("/dashboard");
-        }
-      });
-    };
-
-    window.addEventListener("ring:new-chat", handleNewChat);
-    return () => {
-      window.removeEventListener("ring:new-chat", handleNewChat);
-      stopVoice();
-      stopDictation(false);
-      mounted.current = false;
-    };
-  }, [demo, stopDictation, stopVoice]);
-
   useEffect(() => {
     const list = log.current;
     if (!list || !follow.current) return;
     list.scrollTop = list.scrollHeight;
   }, [lines, proposal]);
 
-  const persistThread = useCallback((nextLines: Line[], nextDialogue: string[]) => {
-    if (demo || !nextDialogue.length) return;
-    const transcript = nextDialogue.join("\n");
-    const options = { messages: nextLines, extract: true };
-    setMemoryStatus("saving");
-    const save: Promise<boolean> = pendingSave.current.then(async () => {
-      try {
-        const id = conversationIdRef.current;
-        const result = id
-          ? await updateConversation(id, { ...options, transcript })
-          : await createConversation((await getRealUserId()) || "", transcript, [tag], options);
-        const savedId = result?.conversation?.id;
-        if (!savedId) throw new Error("Missing conversation ID");
-        conversationIdRef.current = savedId;
-        if (!mounted.current) return true;
-        if (!id) {
-          setConversationId(savedId);
-          if (window.location.pathname === "/dashboard") {
-            window.history.replaceState(null, "", "/dashboard/conversations/" + savedId);
+  const persistThread = useCallback(
+    (nextLines: Line[], nextDialogue: string[]) => {
+      if (demo || !nextDialogue.length) return;
+      const transcript = nextDialogue.join("\n");
+      const options = { messages: nextLines, extract: true };
+      setMemoryStatus("saving");
+      const save: Promise<boolean> = pendingSave.current.then(async () => {
+        try {
+          const id = conversationIdRef.current;
+          const result = id
+            ? await updateConversation(id, { ...options, transcript })
+            : await createConversation((await getRealUserId()) || "", transcript, [tag], options);
+          const savedId = result?.conversation?.id;
+          if (!savedId) throw new Error("Missing conversation ID");
+          conversationIdRef.current = savedId;
+          if (!mounted.current) return true;
+          if (!id) {
+            setConversationId(savedId);
+            if (window.location.pathname === "/dashboard") {
+              window.history.replaceState(null, "", "/dashboard/conversations/" + savedId);
+            }
           }
+          if (pendingSave.current === save) {
+            setMemoryStatus(result.ai_error_type ? "idle" : "saved");
+            if (result.ai_error_type) {
+              setNotice("Chat saved. Memory indexing failed. Retry with Save to memory.");
+            }
+          }
+          window.dispatchEvent(new CustomEvent("ring:conversations-updated"));
+          return true;
+        } catch {
+          if (mounted.current && pendingSave.current === save) {
+            setMemoryStatus("idle");
+            setNotice("Could not save this chat. Retry with Save to memory.");
+          }
+          return false;
         }
-        if (pendingSave.current === save) {
-          setMemoryStatus(result.ai_error_type ? "idle" : "saved");
-          if (result.ai_error_type) setNotice("Chat saved. Memory indexing failed. Retry with Save to memory.");
-        }
-        window.dispatchEvent(new CustomEvent("ring:conversations-updated"));
-        return true;
-      } catch {
-        if (mounted.current && pendingSave.current === save) {
-          setMemoryStatus("idle");
-          setNotice("Could not save this chat. Retry with Save to memory.");
-        }
-        return false;
-      }
-    });
-    pendingSave.current = save;
-    return save;
-  }, [demo, tag]);
-
-  // --- Hands-free Voice Mode (650ms endpoint VAD + Whisper / Web Speech) ---
-  async function startWhisperVoiceTurn() {
-    const session = voiceSession.current;
-    setVoicePhase("Listening…");
-    if (!navigator.mediaDevices || typeof MediaRecorder === "undefined") {
-      setNotice("Microphone recording is not supported in this browser.");
-      stopVoice();
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
-      if (!activeVoice.current || session !== voiceSession.current) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      mediaStream.current = stream;
-      peakAudio.current = 0;
-      const startedAt = performance.now();
+      pendingSave.current = save;
+      return save;
+    },
+    [demo, tag]
+  );
+
+  const send = useCallback(
+    async (text: string, label?: string) => {
+      const message = text.trim();
+      if (!message) return;
+      setBusy(true);
+      setDraft("");
+      setNotice("");
+      follow.current = true;
+      if (voiceRef.current?.isVoiceActive()) voiceRef.current.setVoicePhase("Thinking…");
+
+      const userLine: Line = { who: "You", text: label ?? message };
+      const placeholderIndex = linesRef.current.length + 1;
+      const withPlaceholder: Line[] = [...linesRef.current, userLine, { who: "Ring", text: "" }];
+      setLines(withPlaceholder);
+      linesRef.current = withPlaceholder;
 
       try {
-        const ctx = new AudioContext();
-        audioCtx.current = ctx;
-        if (ctx.state === "suspended") await ctx.resume();
-        if (!activeVoice.current || voiceSession.current !== session) return;
-        const detect = createEndpointDetector(1100);
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 2048;
-        source.connect(analyser);
-        const data = new Uint8Array(analyser.fftSize);
-        meterTimer.current = window.setInterval(() => {
-          analyser.getByteTimeDomainData(data);
-          let sum = 0;
-          for (let i = 0; i < data.length; i++) {
-            const v = (data[i] - 128) / 128;
-            sum += v * v;
+        if (demo) {
+          const step = dialogue.current.length;
+          const reply =
+            step === 0
+              ? "Who should I address the draft to?"
+              : step === 2
+                ? "What would you like the message to say?"
+                : "Here is your draft. Confirm below to save it in this demo.";
+          if (step >= 4) {
+            setProposal({
+              pending: "demo",
+              action: "Save sample draft",
+              args: { to: dialogue.current[2], subject: dialogue.current[0], body: message },
+            });
           }
-          const rms = Math.sqrt(sum / data.length);
-          if (rms > peakAudio.current) peakAudio.current = rms;
-          setMicLevel(Math.min(100, Math.round(rms * 400)));
-          const endpoint = detect(rms, performance.now());
-          if (endpoint === "send") {
-            finishWhisperVoiceTurn();
-          } else if (endpoint === "waiting" && performance.now() - startedAt >= 12000) {
-            stopVoice();
-            setNotice("No speech detected.");
-          }
-        }, 50);
-      } catch {
-        peakAudio.current = 1;
-      }
-
-      let recorder: MediaRecorder;
-      try {
-        recorder = new MediaRecorder(stream, { audioBitsPerSecond: 24000 });
-      } catch {
-        recorder = new MediaRecorder(stream);
-      }
-      mediaRecorder.current = recorder;
-      audioChunks.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) audioChunks.current.push(ev.data);
-      };
-      recorder.onstop = async () => {
-        if (session !== voiceSession.current) return;
-        const chunks = audioChunks.current;
-        const heardAudio = peakAudio.current >= 0.012;
-        stopMediaHardware();
-        if (!activeVoice.current || chunks.length === 0) {
-          setVoicePhase("");
+          dialogue.current.push(message, reply);
+          const finalLines = linesRef.current.map((l, idx) =>
+            idx === placeholderIndex ? { who: "Ring", text: reply } : l
+          );
+          setLines(finalLines);
+          linesRef.current = finalLines;
+          voiceRef.current?.speak(reply, step >= 4);
           return;
         }
-        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-        if (!heardAudio || blob.size < 900) {
-          setNotice("No speech detected. Try again.");
-          setVoicePhase("");
-          activeVoice.current = false;
-          return;
-        }
-        setVoicePhase("Transcribing…");
-        try {
-          const lang = (navigator.language || "en").split("-")[0] || "en";
-          const res = await transcribeAudio(blob, lang);
-          if (session !== voiceSession.current) return;
-          const text = (res.text || "").trim();
-          if (!text) {
-            setNotice("Didn't catch that. Try again or type below.");
-            setVoicePhase("");
-            activeVoice.current = false;
-            return;
+
+        let streamedText = "";
+        const data = await streamAssistantTurn(
+          {
+            message,
+            history: turnHistory(dialogue.current),
+            zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          },
+          (delta) => {
+            streamedText += delta;
+            setLines((prev) =>
+              prev.map((l, idx) => (idx === placeholderIndex ? { who: "Ring", text: streamedText } : l))
+            );
           }
-          await send(text);
-        } catch {
-          if (session !== voiceSession.current) return;
-          setNotice("Voice transcription failed. Type your message below.");
-          setVoicePhase("");
-          activeVoice.current = false;
-        }
-      };
-
-      recorder.start();
-    } catch {
-      if (session !== voiceSession.current) return;
-      stopMediaHardware();
-      activeVoice.current = false;
-      setVoicePhase("");
-      setNotice("Microphone permission denied.");
-    }
-  }
-
-  function finishWhisperVoiceTurn() {
-    if (mediaRecorder.current && mediaRecorder.current.state === "recording") {
-      mediaRecorder.current.stop();
-    } else {
-      stopVoice();
-    }
-  }
-
-  function listenHandsFree() {
-    if (!activeVoice.current) return;
-    setNotice("");
-    const preferWhisper =
-      typeof sessionStorage !== "undefined" &&
-      sessionStorage.getItem("ring_prefer_whisper") === "1";
-
-    const Recognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-
-    if (!demo && (preferWhisper || !Recognition)) {
-      void startWhisperVoiceTurn();
-      return;
-    }
-    if (!Recognition) {
-      stopVoice();
-      setNotice("Voice input isn't supported in this browser.");
-      return;
-    }
-
-    const input = new Recognition();
-    mic.current = input;
-    input.lang = navigator.language;
-    input.interimResults = true;
-    let heard = false;
-
-    input.onresult = (event: any) => {
-      if (!activeVoice.current || mic.current !== input || heard) return;
-      let text = "";
-      let isFinal = false;
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        text += event.results[i][0].transcript;
-        if (event.results[i].isFinal) isFinal = true;
-      }
-      if (text.trim()) setDraft(text);
-      if (isFinal && text.trim()) {
-        heard = true;
-        setDraft("");
-        void send(text);
-      }
-    };
-
-    input.onend = () => {
-      if (!heard && activeVoice.current && mic.current === input) {
-        stopVoice();
-        setNotice("No speech detected.");
-      }
-    };
-
-    input.onerror = (event: any) => {
-      if (activeVoice.current && mic.current === input) {
-        const errCode = event?.error;
-        if (!demo && recorderAvailable && (errCode === "network" || errCode === "service-not-allowed")) {
-          try {
-            sessionStorage.setItem("ring_prefer_whisper", "1");
-          } catch {
-            /* Ignore storage failures. */
-          }
-          mic.current = undefined;
-          void startWhisperVoiceTurn();
-          return;
-        }
-        stopVoice();
-        setNotice(errCode === "not-allowed" ? "Microphone permission denied." : "Voice stopped.");
-      }
-    };
-
-    setVoicePhase("Listening…");
-    try {
-      input.start();
-    } catch {
-      if (!demo && recorderAvailable) {
-        void startWhisperVoiceTurn();
-      } else {
-        stopVoice();
-        setNotice("Could not start microphone.");
-      }
-    }
-  }
-
-  function speak(reply: string, pause: boolean) {
-    if (!activeVoice.current) return;
-    const session = voiceSession.current;
-    if (muted.current || !window.speechSynthesis) {
-      if (pause) {
-        activeVoice.current = false;
-        setVoicePhase("");
-      } else {
-        listenHandsFree();
-      }
-      return;
-    }
-    setVoicePhase("Speaking…");
-    const speech = new SpeechSynthesisUtterance(reply);
-    speech.lang = navigator.language;
-    speech.onend = () => {
-      if (!activeVoice.current || session !== voiceSession.current) return;
-      if (pause) {
-        activeVoice.current = false;
-        setVoicePhase("");
-      } else {
-        listenHandsFree();
-      }
-    };
-    speech.onerror = () => {
-      if (activeVoice.current && session === voiceSession.current) stopVoice();
-    };
-    window.speechSynthesis.speak(speech);
-  }
-
-  // --- Fast Composer Dictation (direct words into composer box) ---
-  async function startWhisperDictation() {
-    const session = ++dictateSession.current;
-    setDictating("listening");
-    setNotice("");
-
-    if (!navigator.mediaDevices || typeof MediaRecorder === "undefined") {
-      setNotice("Microphone recording is not supported in this browser.");
-      setDictating("idle");
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-      if (session !== dictateSession.current) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      mediaStream.current = stream;
-      audioChunks.current = [];
-      peakAudio.current = 0;
-      let lastVoicedAt = 0;
-      let lastPreviewChunks = 0;
-      let previewInFlight = false;
-
-      try {
-        const ctx = new AudioContext();
-        audioCtx.current = ctx;
-        if (ctx.state === "suspended") await ctx.resume();
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 1024;
-        source.connect(analyser);
-        const data = new Uint8Array(analyser.fftSize);
-        meterTimer.current = window.setInterval(() => {
-          analyser.getByteTimeDomainData(data);
-          let sum = 0;
-          for (let i = 0; i < data.length; i++) {
-            const v = (data[i] - 128) / 128;
-            sum += v * v;
-          }
-          const rms = Math.sqrt(sum / data.length);
-          if (rms > peakAudio.current) peakAudio.current = rms;
-          if (rms >= 0.012) lastVoicedAt = performance.now();
-          setMicLevel(Math.min(100, Math.round(rms * 400)));
-        }, 60);
-      } catch {
-        peakAudio.current = 1;
-        lastVoicedAt = performance.now();
-      }
-
-      let recorder: MediaRecorder;
-      try {
-        recorder = new MediaRecorder(stream, { audioBitsPerSecond: 24000 });
-      } catch {
-        recorder = new MediaRecorder(stream);
-      }
-      mediaRecorder.current = recorder;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) audioChunks.current.push(ev.data);
-      };
-
-      const lang = (navigator.language || "en").split("-")[0] || "en";
-
-      // Stream live partial transcripts into composer every 1.4s while speech is active
-      previewTimer.current = window.setInterval(async () => {
-        if (session !== dictateSession.current || previewInFlight) return;
-        const chunksCount = audioChunks.current.length;
-        if (chunksCount === 0 || chunksCount === lastPreviewChunks) return;
-        if (performance.now() - lastVoicedAt > 2500 && lastPreviewChunks > 0) return;
-
-        previewInFlight = true;
-        lastPreviewChunks = chunksCount;
-        const controller = new AbortController();
-        previewAbort.current = controller;
-        try {
-          const blob = new Blob(audioChunks.current, {
-            type: recorder.mimeType || "audio/webm",
-          });
-          const res = await transcribeAudio(blob, lang, controller.signal);
-          if (session !== dictateSession.current) return;
-          const liveText = (res.text || "").trim();
-          if (liveText) {
-            const prefix = baseDraftRef.current.trim();
-            setDraft(prefix ? `${prefix} ${liveText}` : liveText);
-          }
-        } catch {
-          /* Ignore aborted or transient preview failures; final flush still runs. */
-        } finally {
-          previewInFlight = false;
-        }
-      }, 1400);
-
-      recorder.start(1000);
-    } catch {
-      if (session !== dictateSession.current) return;
-      stopMediaHardware();
-      setDictating("idle");
-      setNotice("Microphone permission denied.");
-    }
-  }
-
-  async function finishDictation(andSend = false) {
-    if (dictating !== "listening") return;
-    const session = dictateSession.current;
-
-    if (dictateRec.current) {
-      try {
-        dictateRec.current.stop();
-      } catch {
-        /* Ignore stop failure. */
-      }
-      dictateRec.current = undefined;
-      dictateSession.current++;
-      setDictating("idle");
-      if (andSend) {
-        const text = draft.trim();
-        if (text) await send(text);
-      } else {
-        textareaRef.current?.focus();
-      }
-      return;
-    }
-
-    const recorder = mediaRecorder.current;
-    if (!recorder || recorder.state === "inactive") {
-      stopDictation(false);
-      return;
-    }
-
-    setDictating("finishing");
-    previewAbort.current?.abort();
-    const mime = recorder.mimeType || "audio/webm";
-
-    await new Promise<void>((resolve) => {
-      recorder.onstop = () => resolve();
-      recorder.stop();
-    });
-
-    const finalChunks = [...audioChunks.current];
-    const heard = peakAudio.current >= 0.01;
-    stopMediaHardware();
-
-    if (session !== dictateSession.current) return;
-
-    let finalDraft = draft.trim();
-    if (heard && finalChunks.length > 0) {
-      try {
-        const blob = new Blob(finalChunks, { type: mime });
-        if (blob.size >= 600) {
-          const lang = (navigator.language || "en").split("-")[0] || "en";
-          const res = await transcribeAudio(blob, lang);
-          const clean = (res.text || "").trim();
-          if (clean) {
-            const prefix = baseDraftRef.current.trim();
-            finalDraft = prefix ? `${prefix} ${clean}` : clean;
-            setDraft(finalDraft);
-          }
-        }
-      } catch {
-        setNotice("Could not transcribe audio. Edit text or type below.");
-      }
-    }
-
-    dictateSession.current++;
-    setDictating("idle");
-    if (andSend && finalDraft) {
-      await send(finalDraft);
-    } else {
-      textareaRef.current?.focus();
-    }
-  }
-
-  function startDictation() {
-    if (dictating !== "idle" || busy) return;
-    stopVoice();
-    setNotice("");
-    baseDraftRef.current = draft;
-
-    const preferWhisper =
-      !demo &&
-      typeof sessionStorage !== "undefined" &&
-      sessionStorage.getItem("ring_prefer_whisper") === "1";
-
-    const Recognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-
-    if (preferWhisper || !Recognition) {
-      if (!demo && recorderAvailable) {
-        void startWhisperDictation();
-      } else {
-        setNotice("Dictation is not supported in this browser.");
-      }
-      return;
-    }
-
-    const session = ++dictateSession.current;
-    const input = new Recognition();
-    dictateRec.current = input;
-    input.continuous = true;
-    input.interimResults = true;
-    input.lang = navigator.language;
-    setDictating("listening");
-
-    let committed = "";
-    input.onresult = (event: any) => {
-      if (session !== dictateSession.current || dictateRec.current !== input) return;
-      let interim = "";
-      committed = "";
-      for (let i = 0; i < event.results.length; i++) {
-        const chunk = event.results[i][0].transcript;
-        if (event.results[i].isFinal) committed += chunk;
-        else interim += chunk;
-      }
-      const spoken = `${committed}${interim}`.trim();
-      const prefix = baseDraftRef.current.trim();
-      setDraft(spoken ? (prefix ? `${prefix} ${spoken}` : spoken) : baseDraftRef.current);
-    };
-
-    input.onerror = (event: any) => {
-      if (session !== dictateSession.current || dictateRec.current !== input) return;
-      const errCode = event?.error;
-      dictateRec.current = undefined;
-      if (!demo && recorderAvailable && (errCode === "network" || errCode === "service-not-allowed")) {
-        try {
-          sessionStorage.setItem("ring_prefer_whisper", "1");
-        } catch {
-          /* Ignore storage errors. */
-        }
-        void startWhisperDictation();
-        return;
-      }
-      setDictating("idle");
-      if (errCode !== "aborted" && errCode !== "no-speech") {
-        setNotice(errCode === "not-allowed" ? "Microphone permission denied." : "Dictation stopped.");
-      }
-    };
-
-    input.onend = () => {
-      if (session === dictateSession.current && dictateRec.current === input) {
-        dictateRec.current = undefined;
-        setDictating("idle");
-      }
-    };
-
-    try {
-      input.start();
-    } catch {
-      dictateRec.current = undefined;
-      if (!demo && recorderAvailable) {
-        void startWhisperDictation();
-      } else {
-        setDictating("idle");
-        setNotice("Could not start microphone.");
-      }
-    }
-  }
-
-  async function send(text: string, label?: string) {
-    const message = text.trim();
-    if (!message) return;
-    setBusy(true);
-    setDraft("");
-    setNotice("");
-    follow.current = true;
-    if (activeVoice.current) setVoicePhase("Thinking…");
-
-    const userLine: Line = { who: "You", text: label ?? message };
-    const placeholderIndex = linesRef.current.length + 1;
-    const withPlaceholder: Line[] = [...linesRef.current, userLine, { who: "Ring", text: "" }];
-    setLines(withPlaceholder);
-    linesRef.current = withPlaceholder;
-
-    try {
-      if (demo) {
-        const step = dialogue.current.length;
-        const reply =
-          step === 0
-            ? "Who should I address the draft to?"
-            : step === 2
-              ? "What would you like the message to say?"
-              : "Here is your draft. Confirm below to save it in this demo.";
-        if (step >= 4) {
-          setProposal({
-            pending: "demo",
-            action: "Save sample draft",
-            args: { to: dialogue.current[2], subject: dialogue.current[0], body: message },
-          });
-        }
-        dialogue.current.push(message, reply);
-        const finalLines = linesRef.current.map((l, idx) =>
-          idx === placeholderIndex ? { who: "Ring", text: reply } : l
         );
+
+        let finalLines = linesRef.current.map((l, idx) =>
+          idx === placeholderIndex ? { who: "Ring", text: data.reply } : l
+        );
+        dialogue.current.push("You: " + message, "Ring: " + data.reply);
+        const stepResults = Array.isArray(data.results)
+          ? data.results
+          : data.result !== undefined && data.result !== null && data.action
+            ? [{ action: data.action, result: data.result }]
+            : [];
+        for (const item of stepResults) {
+          if (!item?.action || item.result === undefined || item.result === null) continue;
+          const source = item.action === "memory_search" ? "Memory" : "Google";
+          finalLines = [...finalLines, { who: source, result: { action: item.action, data: item.result } }];
+          const ctx = formatToolContext(item.action, item.result);
+          if (ctx) dialogue.current.push(ctx);
+        }
+        if (data.pending) setProposal(data as Proposal);
         setLines(finalLines);
         linesRef.current = finalLines;
-        speak(reply, step >= 4);
-        return;
+        void persistThread(finalLines, dialogue.current);
+        voiceRef.current?.speak(data.reply, !!data.pending);
+      } catch (err: any) {
+        voiceRef.current?.stopVoice();
+        const filtered = linesRef.current.filter((_, idx) => idx !== placeholderIndex);
+        setLines(filtered);
+        linesRef.current = filtered;
+        setNotice(err?.message || "Could not reach Ring. Try again.");
+      } finally {
+        setBusy(false);
       }
+    },
+    [demo, persistThread]
+  );
 
-      let streamedText = "";
-      const data = await streamAssistantTurn(
-        {
-          message,
-          history: turnHistory(dialogue.current),
-          zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        },
-        (delta) => {
-          streamedText += delta;
-          setLines((prev) =>
-            prev.map((l, idx) => (idx === placeholderIndex ? { who: "Ring", text: streamedText } : l))
-          );
+  const voice = useVoiceSession({
+    demo,
+    busy,
+    getDraft: () => draftRef.current,
+    setDraft,
+    setNotice,
+    onSend: send,
+    focusComposer: () => textareaRef.current?.focus(),
+  });
+  voiceRef.current = voice;
+
+  useEffect(() => {
+    mounted.current = true;
+    const handleNewChat = (event: Event) => {
+      event.preventDefault();
+      voiceRef.current?.stopVoice();
+      voiceRef.current?.stopDictation(false);
+      void pendingSave.current.then((saved) => {
+        if (saved || window.confirm("This chat hasn’t saved. Leave without saving?")) {
+          window.location.assign("/dashboard");
         }
-      );
-
-      let finalLines = linesRef.current.map((l, idx) =>
-        idx === placeholderIndex ? { who: "Ring", text: data.reply } : l
-      );
-      dialogue.current.push("You: " + message, "Ring: " + data.reply);
-      const stepResults = Array.isArray(data.results)
-        ? data.results
-        : data.result !== undefined && data.result !== null && data.action
-          ? [{ action: data.action, result: data.result }]
-          : [];
-      for (const item of stepResults) {
-        if (!item?.action || item.result === undefined || item.result === null) continue;
-        const source = item.action === "memory_search" ? "Memory" : "Google";
-        finalLines = [
-          ...finalLines,
-          { who: source, result: { action: item.action, data: item.result } },
-        ];
-        const ctx = formatToolContext(item.action, item.result);
-        if (ctx) dialogue.current.push(ctx);
-      }
-      if (data.pending) {
-        setProposal(data as Proposal);
-      }
-      setLines(finalLines);
-      linesRef.current = finalLines;
-      void persistThread(finalLines, dialogue.current);
-      speak(data.reply, !!data.pending);
-    } catch (err: any) {
-      stopVoice();
-      const filtered = linesRef.current.filter((_, idx) => idx !== placeholderIndex);
-      setLines(filtered);
-      linesRef.current = filtered;
-      setNotice(err?.message || "Could not reach Ring. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
+      });
+    };
+    window.addEventListener("ring:new-chat", handleNewChat);
+    return () => {
+      window.removeEventListener("ring:new-chat", handleNewChat);
+      mounted.current = false;
+    };
+  }, []);
 
   async function decide(choice: "confirm" | "cancel") {
     if (!proposal) return;
     follow.current = true;
     const executedAction = proposal.action;
-    stopVoice();
+    voice.stopVoice();
     setBusy(true);
     setNotice("");
     try {
@@ -883,9 +291,7 @@ export function Assistant({
         memory_save: "Done — saved that to your memory.",
       };
       const statusText =
-        choice === "cancel"
-          ? "No problem — cancelled."
-          : data.reply || saved[executedAction] || "Done.";
+        choice === "cancel" ? "No problem — cancelled." : data.reply || saved[executedAction] || "Done.";
       const additions: Line[] = [{ who: "Ring", text: statusText }];
       dialogue.current.push("Ring: " + statusText);
       if (!saved[executedAction] && data.result !== undefined && data.result !== null) {
@@ -912,7 +318,6 @@ export function Assistant({
     await persistThread(linesRef.current, dialogue.current);
   }
 
-  const canVoice = demo ? speechAvailable : speechAvailable || recorderAvailable;
   const extractedCount =
     (extractedSummary?.tasks?.length || 0) +
     (extractedSummary?.reminders?.length || 0) +
@@ -920,7 +325,6 @@ export function Assistant({
 
   return (
     <div className="flex flex-1 min-h-0 flex-col bg-[#141416] text-zinc-100">
-      {/* Subtle top strip for title, Voice Call switcher, and Memory extraction */}
       {!demo && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/70 px-4 md:px-6 py-2.5 shrink-0">
           <div className="flex min-w-0 items-center gap-2">
@@ -958,16 +362,12 @@ export function Assistant({
 
             <button
               type="button"
-              onClick={() => {
-                muted.current = ttsEnabled;
-                if (ttsEnabled && voicePhase === "Speaking…") stopVoice();
-                setTtsEnabled((v) => !v);
-              }}
-              aria-label={ttsEnabled ? "Mute spoken replies" : "Enable spoken replies"}
-              title={ttsEnabled ? "Mute spoken replies" : "Enable spoken replies"}
+              onClick={voice.toggleTts}
+              aria-label={voice.ttsEnabled ? "Mute spoken replies" : "Enable spoken replies"}
+              title={voice.ttsEnabled ? "Mute spoken replies" : "Enable spoken replies"}
               className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors duration-150"
             >
-              {ttsEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+              {voice.ttsEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
             </button>
 
             <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
@@ -983,8 +383,8 @@ export function Assistant({
               <button
                 type="button"
                 onClick={() => {
-                  stopVoice();
-                  stopDictation(false);
+                  voice.stopVoice();
+                  voice.stopDictation(false);
                   setMode("vapi");
                 }}
                 className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 ${
@@ -1059,251 +459,41 @@ export function Assistant({
         </div>
       ) : (
         <div className="flex flex-1 min-h-0 flex-col">
-          {/* Scrollable Message Thread */}
-          <div
-            ref={log}
-            role="log"
-            aria-label="Conversation"
-            onScroll={(e) => {
-              const list = e.currentTarget;
-              follow.current = list.scrollHeight - list.scrollTop - list.clientHeight < 56;
-            }}
-            className="ring-thread flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 md:px-6"
-          >
-            <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col py-6">
-              {lines.length === 0 ? (
-                <div className="flex flex-1 flex-col items-center justify-center text-center py-8 space-y-6">
-                  <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-white">
-                    {demo ? "Try Ring" : "What can I help with?"}
-                  </h1>
-                  {demo ? (
-                    <p className="text-sm text-zinc-400">
-                      Let&apos;s draft a sample email. What should the subject be?
-                    </p>
-                  ) : (
-                    <div className="flex flex-wrap items-center justify-center gap-2 max-w-xl">
-                      {QUICK_PROMPTS.map((q) => (
-                        <button
-                          key={q}
-                          type="button"
-                          disabled={busy || !!voicePhase || dictating !== "idle"}
-                          onClick={() => void send(q)}
-                          className="rounded-full border border-zinc-800 bg-zinc-900/70 px-3.5 py-2 text-xs font-medium text-zinc-300 hover:border-zinc-700 hover:text-white transition-colors duration-150 disabled:opacity-50"
-                        >
-                          {q}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-6">
-                  {lines.map((line, i) => {
-                    const isUser = line.who === "You";
-                    if (isUser) {
-                      return (
-                        <div key={i} className="flex justify-end">
-                          <div className="max-w-[85%] md:max-w-[75%] rounded-2xl bg-zinc-800 px-4 py-2.5 text-sm leading-relaxed text-zinc-100 whitespace-pre-wrap break-words">
-                            {line.text}
-                          </div>
-                        </div>
-                      );
-                    }
-                    return (
-                      <div key={i} className="flex flex-col items-start space-y-1.5">
-                        {line.result ? (
-                          <ToolResultCard
-                            action={line.result.action}
-                            data={line.result.data}
-                            disabled={busy || !!proposal || !!voicePhase}
-                            onFollowUp={(prompt, label) => void send(prompt, label)}
-                          />
-                        ) : (
-                          <div className="w-full">
-                            {line.text ? <MarkdownText text={line.text} /> : <span className="text-sm text-zinc-400">{busy ? "…" : ""}</span>}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                  {proposal && <ActionReview proposal={proposal} busy={busy} decide={decide} />}
-                  <div ref={bottom} />
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Bottom Composer Container */}
-          <div className="mx-auto w-full max-w-3xl px-3 md:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 shrink-0 space-y-2">
-            {demoDraft && (
-              <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 text-sm whitespace-pre-wrap break-words">
-                <div className="mb-1 text-xs font-medium text-zinc-400">Sample draft</div>
-                {demoDraft}
-              </div>
-            )}
-
-            {notice && (
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
-                <span>{notice}</span>
-                <button type="button" onClick={() => setNotice("")} aria-label="Dismiss notice">
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
-
-            {voicePhase && (
-              <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs">
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  <span className="font-medium text-ringaccent shrink-0">{voicePhase}</span>
-                  {voicePhase === "Listening…" && (
-                    <div className="h-1.5 flex-1 max-w-[160px] overflow-hidden rounded-full bg-zinc-800">
-                      <div
-                        className="h-full bg-ringaccent transition-all duration-100"
-                        style={{ width: `${Math.max(8, micLevel)}%` }}
-                      />
-                    </div>
-                  )}
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {voicePhase === "Listening…" && mediaRecorder.current && (
-                    <button
-                      type="button"
-                      onClick={finishWhisperVoiceTurn}
-                      className="rounded-lg bg-zinc-800 px-2.5 py-1 text-zinc-200 hover:bg-zinc-700"
-                    >
-                      Send now
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={stopVoice}
-                    className="inline-flex items-center gap-1 rounded-lg bg-red-500/15 px-2.5 py-1 text-red-200 hover:bg-red-500/25"
-                  >
-                    <Square className="h-3 w-3" />
-                    Stop
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {!proposal && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (dictating === "listening") {
-                    void finishDictation(true);
-                  } else {
-                    void send(draft);
-                  }
-                }}
-                className="rounded-2xl border border-zinc-700/80 bg-zinc-900/95 px-3 py-2 focus-within:border-zinc-500 transition-colors duration-150"
-              >
-                {dictating !== "idle" && (
-                  <div className="flex items-center justify-between gap-2 pb-2 mb-1 border-b border-zinc-800 text-xs">
-                    <div className="flex items-center gap-2 flex-1 min-w-0">
-                      <span className="font-medium text-ringaccent shrink-0">
-                        {dictating === "finishing" ? "Finishing…" : "Listening…"}
-                      </span>
-                      <div className="h-1.5 flex-1 max-w-[140px] overflow-hidden rounded-full bg-zinc-800">
-                        <div
-                          className="h-full bg-ringaccent transition-all duration-100"
-                          style={{ width: `${Math.max(8, micLevel)}%` }}
-                        />
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => stopDictation(true)}
-                        aria-label="Cancel dictation"
-                        className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={dictating === "finishing"}
-                        onClick={() => void finishDictation(false)}
-                        aria-label="Finish dictation"
-                        className="flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-800 text-white hover:bg-zinc-700 disabled:opacity-50"
-                      >
-                        <Check className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex items-end gap-2">
-                  <textarea
-                    ref={textareaRef}
-                    rows={1}
-                    maxLength={4000}
-                    disabled={busy || !!voicePhase || dictating === "finishing"}
-                    value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
-                        e.preventDefault();
-                        if (dictating === "listening") {
-                          void finishDictation(true);
-                        } else if (draft.trim() && !busy) {
-                          void send(draft);
-                        }
-                      }
-                    }}
-                    aria-label="Message"
-                    placeholder={dictating === "listening" ? "Speak now…" : "Ask anything"}
-                    className="min-w-0 flex-1 resize-none bg-transparent py-2 pl-1 text-sm text-white placeholder:text-zinc-500 focus:outline-none disabled:opacity-60 max-h-40 overflow-y-auto"
-                  />
-
-                  <div className="flex items-center gap-1 shrink-0 pb-0.5">
-                    {canVoice && dictating === "idle" && !voicePhase && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={startDictation}
-                          aria-label="Dictate"
-                          title="Dictate"
-                          className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors duration-150 disabled:opacity-50"
-                        >
-                          <Mic className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => {
-                            voiceSession.current++;
-                            activeVoice.current = true;
-                            listenHandsFree();
-                          }}
-                          aria-label="Hands-free voice (Free)"
-                          title="Hands-free voice (Free — uses browser + Groq)"
-                          className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors duration-150 disabled:opacity-50"
-                        >
-                          <AudioLines className="h-4 w-4" />
-                        </button>
-                      </>
-                    )}
-
-                    <button
-                      type="submit"
-                      aria-label="Send"
-                      disabled={
-                        busy ||
-                        !!voicePhase ||
-                        dictating === "finishing" ||
-                        (!draft.trim() && dictating !== "listening")
-                      }
-                      className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-black hover:bg-zinc-200 transition-colors duration-150 disabled:bg-zinc-800 disabled:text-zinc-500"
-                    >
-                      <ArrowUp className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-              </form>
-            )}
-          </div>
+          <ChatMessageList
+            demo={demo}
+            lines={lines}
+            busy={busy}
+            voicePhase={voice.voicePhase}
+            dictating={voice.dictating}
+            proposal={proposal}
+            logRef={log}
+            bottomRef={bottom}
+            followRef={follow}
+            onSend={(text, label) => void send(text, label)}
+            onDecide={(choice) => void decide(choice)}
+          />
+          <ChatComposer
+            demoDraft={demoDraft}
+            notice={notice}
+            onDismissNotice={() => setNotice("")}
+            voicePhase={voice.voicePhase}
+            dictating={voice.dictating}
+            micLevel={voice.micLevel}
+            hasActiveRecorder={voice.hasActiveRecorder()}
+            hasProposal={!!proposal}
+            busy={busy}
+            canVoice={voice.canVoice}
+            draft={draft}
+            textareaRef={textareaRef}
+            onDraftChange={setDraft}
+            onSend={(text) => void send(text)}
+            onStartDictation={voice.startDictation}
+            onStopDictation={voice.stopDictation}
+            onFinishDictation={(andSend) => void voice.finishDictation(andSend)}
+            onStartVoice={voice.startHandsFreeVoice}
+            onStopVoice={voice.stopVoice}
+            onFinishWhisperVoiceTurn={voice.finishWhisperVoiceTurn}
+          />
         </div>
       )}
     </div>

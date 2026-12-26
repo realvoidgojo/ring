@@ -1,64 +1,49 @@
 import type { Conversation, Reminder, Task } from "@/lib/types";
-import { getAuthToken } from "./user";
+import { getRealUserId } from "./user";
 import { clearSession } from "./auth";
 
 
-const API_URL_DEFAULT = "http://localhost:8000";
-const API = (process.env.NEXT_PUBLIC_API_BASE_URL || API_URL_DEFAULT).replace(/\/$/, "");
-
-if (typeof window !== "undefined") {
-  console.log(`[API] Connecting to: ${API}`);
-}
-
 async function getAuthHeaders() {
-  const token = await getAuthToken();
-  
-  if (!token) {
-    // If we're in the browser and have no token, the user needs to login
+  const userId = await getRealUserId();
+
+  if (!userId) {
     if (typeof window !== "undefined") {
       window.location.href = "/login";
     }
     throw new Error("Unauthorized: No active session");
   }
 
-  return { 
-    "Authorization": `Bearer ${token}`,
-    "Content-Type": "application/json"
+  return {
+    "Content-Type": "application/json",
   };
 }
 
 
 async function apiFetch(path: string, options: RequestInit = {}) {
-  // Ensure path starts with a slash and API doesn't end with one
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
-  const url = `${API}${cleanPath}`;
-  
-  // Create a clean headers object
   const finalHeaders: Record<string, string> = {};
-  
-  // 1. Add default Content-Type for mutations
+
   if (options.method === "POST" || options.method === "PATCH" || options.method === "PUT") {
     finalHeaders["Content-Type"] = "application/json";
   }
-  
-  // 2. Merge headers from options
   if (options.headers) {
     Object.entries(options.headers).forEach(([k, v]) => {
       finalHeaders[k] = v as string;
     });
   }
 
-  const finalOptions = {
+  const finalOptions: RequestInit = {
     ...options,
-    headers: finalHeaders
+    headers: finalHeaders,
+    credentials: "include",
   };
 
   const timeoutId = setTimeout(() => {
-    console.warn(`[API] Latency Alert: ${url} is taking longer than 3 seconds. The backend is waking up, this might take a few seconds...`);
+    console.warn(`[API] Latency Alert: ${cleanPath} is taking longer than 3 seconds...`);
   }, 3000);
 
   try {
-    const res = await fetch(url, finalOptions);
+    const res = await fetch(cleanPath, finalOptions);
     clearTimeout(timeoutId);
 
     if (!res.ok) {
@@ -294,17 +279,17 @@ export async function postAuthenticated(path: string, payload: unknown) {
 }
 
 export async function transcribeAudio(blob: Blob, language = "en", signal?: AbortSignal): Promise<{ text: string }> {
-  const token = await getAuthToken();
-  if (!token) {
+  const userId = await getRealUserId();
+  if (!userId) {
     if (typeof window !== "undefined") window.location.href = "/login";
     throw new Error("Unauthorized: No active session");
   }
   const form = new FormData();
   form.append("file", blob, "voice.webm");
   form.append("language", language);
-  const res = await fetch(`${API}/api/assistant/transcribe`, {
+  const res = await fetch("/api/assistant/transcribe", {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
+    credentials: "include",
     body: form,
     signal,
   });
@@ -329,9 +314,10 @@ export async function streamAssistantTurn(
   results?: Array<{ action: string; result: any }>;
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch(`${API}/api/assistant/turn/stream`, {
+  const res = await fetch("/api/assistant/turn/stream", {
     method: "POST",
     headers,
+    credentials: "include",
     body: JSON.stringify(payload),
     signal,
   });

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { getApiBaseUrl, setSession } from "@/lib/auth";
+import { setSessionUser } from "@/lib/auth";
 
 export default function AuthCallbackPage() {
   const started = useRef(false);
@@ -23,10 +23,11 @@ export default function AuthCallbackPage() {
     }
 
     fetch(
-      `${getApiBaseUrl()}/api/auth/login/google/callback?state=${encodeURIComponent(state)}`,
+      `/api/auth/login/google/callback?state=${encodeURIComponent(state)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ code }),
       }
     )
@@ -35,10 +36,10 @@ export default function AuthCallbackPage() {
         return res.json();
       })
       .then((data) => {
-        if (!data?.access_token || !data?.user?.id) {
+        if (!data?.user?.id) {
           throw new Error("Invalid session payload");
         }
-        setSession(data.access_token, data.user);
+        setSessionUser(data.user);
         window.location.replace("/dashboard");
       })
       .catch(() => {

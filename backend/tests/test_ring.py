@@ -23,6 +23,7 @@ PUBLIC_API_PATHS = {
     "/api/auth/config",
     "/api/auth/login/google",
     "/api/auth/login/google/callback",
+    "/api/auth/logout",
 }
 
 

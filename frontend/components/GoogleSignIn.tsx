@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { Chrome } from "lucide-react";
-import { getApiBaseUrl, hasConfiguredApi } from "@/lib/auth";
 
 export function GoogleSignIn() {
   const [isLoading, setIsLoading] = useState(false);
@@ -11,12 +10,8 @@ export function GoogleSignIn() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!hasConfiguredApi()) {
-      setChecked(true);
-      return;
-    }
     let cancelled = false;
-    fetch(`${getApiBaseUrl()}/api/auth/config`)
+    fetch("/api/auth/config", { credentials: "include" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled) {
@@ -36,7 +31,7 @@ export function GoogleSignIn() {
     setIsLoading(true);
     setError("");
     try {
-      const res = await fetch(`${getApiBaseUrl()}/api/auth/login/google`);
+      const res = await fetch("/api/auth/login/google", { credentials: "include" });
       if (!res.ok) throw new Error("Login unavailable");
       const data = await res.json();
       if (!data?.url) throw new Error("Missing OAuth URL");

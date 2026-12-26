@@ -5,13 +5,13 @@ import logging
 import secrets
 import uuid
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
 from google_auth_oauthlib.flow import Flow
 from pydantic import BaseModel
 
-from app.api.deps import create_access_token, get_current_user_id
+from app.api.deps import create_access_token, get_current_user, get_current_user_id, UserInfo
 from app.core.config import settings
 from app.services.db import DatabaseService as DB
 from app.services.pending import consume, reserve
@@ -74,8 +74,26 @@ def login_google():
     return {"url": auth_url}
 
 
+def _set_session_cookie(response: Response, token: str, request: Request) -> None:
+    is_https = request.url.scheme == "https" or settings.frontend_origin.startswith("https://")
+    response.set_cookie(
+        key=settings.session_cookie_name,
+        value=token,
+        max_age=settings.auth_token_ttl_seconds,
+        httponly=True,
+        secure=is_https,
+        samesite="lax",
+        path="/",
+    )
+
+
 @public_router.post("/login/google/callback")
-def login_google_callback(state: uuid.UUID, code: str = Body(embed=True)):
+def login_google_callback(
+    request: Request,
+    response: Response,
+    state: uuid.UUID,
+    code: str = Body(embed=True),
+):
     if not settings.auth_secret:
         raise HTTPException(503, "Authentication secret is not configured")
     session = consume(None, "login", state)
@@ -116,11 +134,56 @@ def login_google_callback(state: uuid.UUID, code: str = Body(embed=True)):
     )
     user = rows[0]
     token = create_access_token(uuid.UUID(user["id"]), user["email"])
+    _set_session_cookie(response, token, request)
     return {
         "access_token": token,
         "token_type": "bearer",
         "expires_in": settings.auth_token_ttl_seconds,
         "user": user,
+    }
+
+
+@public_router.post("/logout")
+def logout(response: Response):
+    response.delete_cookie(key=settings.session_cookie_name, path="/")
+    return {"ok": True}
+
+
+@router.get("/session")
+def get_session(current: UserInfo = Depends(get_current_user)):
+    user = DB.get_by_id("users", str(current.id), "id")
+    if not user:
+        return {
+            "user": {
+                "id": str(current.id),
+                "email": current.email,
+                "display_name": None,
+                "onboarded": False,
+            }
+        }
+    return {
+        "user": {
+            "id": user["id"],
+            "email": user.get("email"),
+            "display_name": user.get("display_name"),
+            "avatar_url": user.get("avatar_url"),
+            "onboarded": bool(user.get("onboarded", False)),
+        }
+    }
+
+
+@router.post("/refresh")
+def refresh_session(
+    request: Request,
+    response: Response,
+    current: UserInfo = Depends(get_current_user),
+):
+    token = create_access_token(current.id, current.email)
+    _set_session_cookie(response, token, request)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": settings.auth_token_ttl_seconds,
     }
 
 

@@ -15,7 +15,9 @@ class Settings(BaseSettings):
 
     database_url: str | None = None
     auth_secret: str | None = None
-    auth_token_ttl_seconds: int = 60 * 60 * 24 * 7
+    token_encryption_key: str | None = None
+    auth_token_ttl_seconds: int = 60 * 60 * 24
+    session_cookie_name: str = "ring_session"
 
     gemini_api_key: str | None = None
     groq_api_key: str | None = None
