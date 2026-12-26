@@ -415,13 +415,36 @@ export function ToolResultCard({
     }
 
     if (action === "drive_read") {
+      const sizeBytes = Number(data?.size || 0);
+      const sizeLabel =
+        sizeBytes >= 1024 * 1024
+          ? `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+          : sizeBytes >= 1024
+            ? `${Math.round(sizeBytes / 1024)} KB`
+            : sizeBytes > 0
+              ? `${sizeBytes} B`
+              : "";
       return (
         <div className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 space-y-2">
-          <div className="flex items-center gap-2">
-            <FileText className="h-4 w-4 text-ringaccent shrink-0" />
-            <h3 className="font-semibold text-sm text-white">{data?.name || "Drive file"}</h3>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <FileText className="h-4 w-4 text-ringaccent shrink-0" />
+              <h3 className="font-semibold text-sm text-white truncate">{data?.name || "Drive file"}</h3>
+              {sizeLabel && <span className="text-xs text-zinc-400 shrink-0">{sizeLabel}</span>}
+            </div>
+            {typeof data?.webViewLink === "string" && data.webViewLink && (
+              <a
+                href={data.webViewLink}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-md border border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-zinc-800 transition-colors shrink-0"
+              >
+                Open in Drive
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
           </div>
-          <div className="border-t border-zinc-800 pt-2.5 text-sm text-zinc-200 whitespace-pre-wrap break-words">
+          <div className="border-t border-zinc-800 pt-2.5 text-sm text-zinc-200 whitespace-pre-wrap break-words max-h-96 overflow-y-auto">
             {data?.text || "(Binary or non-text file)"}
           </div>
         </div>

@@ -6,7 +6,13 @@ LISTS = {"mail_list": "mail", "mail_search": "mail", "drive_search": "drive",
 LABELS = {"mail": "email", "drive": "file", "calendar": "event", "draft": "draft"}
 ORDINALS = "first second third fourth fifth sixth seventh eighth ninth tenth".split()
 ITEM = re.compile(r"(?:^| \| )(\d+)\. id=([a-zA-Z0-9_-]{1,256})(.*?)" r"(?= \| \d+\. id=|$)")
-POSITION = re.compile(r"\b(" + "|".join(ORDINALS) + r"|last)\b|(?:#|\bnumber\s+|\b(?:email|message|file|draft|event|one)\s+)(\d+)\b|^(\d+)[.!?]?$")
+POSITION = re.compile(
+    r"\b(" + "|".join(ORDINALS) + r"|last)\b"
+    r"|\b(\d+)(?:st|nd|rd|th)\b"
+    r"|(?:#|\bnumber\s+|\b(?:email|message|file|draft|event|one)\s+)(\d+)\b"
+    r"|^\s*(\d+)[.):\-]\s+"
+    r"|^(\d+)[.!?]?$"
+)
 
 
 def latest(history, family=None):
@@ -48,13 +54,17 @@ def resolve(action, history, suggested):
     if positions:
         if len(positions) != 1 or not items:
             return None
-        word, number, bare = positions[0].groups()
+        word, suffix_num, number, lead_num, bare = positions[0].groups()
         if word == "last":
             return items[-1][1]
-        index = ORDINALS.index(word) + 1 if word else int(number or bare)
+        index = ORDINALS.index(word) + 1 if word else int(suffix_num or number or lead_num or bare)
         return next((key for n, key, _ in items if int(n) == index), None)
     # Match user words only. A model-picked key cannot break a tie.
-    stop = set("please can you read open show me the a an my email mail message draft drive file event calendar from by about called named with subject titled one delete trash rename move to update change".split())
+    stop = set(
+        "please can you read open show me the a an my email mail message draft drive file event calendar "
+        "from by about called named with subject titled one delete trash rename move to update change "
+        "this that it pdf doc document here".split()
+    )
     words = set(re.findall(r"\w+", target)) - stop
     if words and not words <= {"it", "that", "this"}:
         matches = [key for _, key, label in items if words <= set(re.findall(r"\w+", label.casefold()))]
@@ -82,7 +92,10 @@ def quick_read(history):
         action = family + "_read"
         if resolve(action, history, ""):
             return action
-    if not re.fullmatch(r"(?:please )?(?:read|open|show)(?: me)? (?:the )?(?:(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|#\d+|number \d+|that|this|it)(?: (?:one|email|message|draft|file|drive file))?|(?:email|message|draft|file) #?\d+)", text):
+    if not re.fullmatch(
+        r"(?:please )?(?:read|open|show)(?: me)? (?:the )?(?:(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)|last|#\d+|number \d+|that|this|it)(?: (?:one|email|message|draft|file|drive file))?|(?:email|message|draft|file) #?\d+)",
+        text,
+    ):
         return None
     family = next((k for k, v in LABELS.items() if v in text), None)
     if "message" in text:

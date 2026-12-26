@@ -189,7 +189,11 @@ def validate_plan(plan, history, user_email: str = ""):
             return _keep_question_or(plan.reply, references.question(action))
         args["id"] = key
         plan.target = references.target_label(action, key, history)
+    if action == "drive_search":
+        args.setdefault("query", "")
     for key in FIELDS[action]:
+        if key == "query" and action == "drive_search":
+            continue
         if not args.get(key, "").strip():
             fallback = {
                 "to": "What email address should I send this to?",
@@ -245,6 +249,7 @@ def _assistant_system_prompt(schema_hint: str) -> str:
         "When details for a requested action are missing (like reminder time, email recipient, subject, or body), set action=\"\" and ask ONE natural, helpful clarifying question in your own voice. "
         "Convert spoken emails like 'test at example.com' or 'test dot name at gmail dot com' cleanly into standard email addresses. "
         "For multi-step requests (e.g., list emails, read the third one, and summarize it), call one read tool at a time and wait for its Tool output before giving the final answer with action=\"\". "
+        "For drive_search, pass query=\"\" to list recent Google Drive files, or pass a keyword/type (such as \"pdf\") when filtering. "
         "Never parrot raw Tool [...] dumps in your reply; synthesize cleanly and concisely. "
         "When referencing an earlier list item (e.g., 'third email', 'draft for test@example.com'), pass their natural description or ordinal as id — never ask for or display raw IDs. "
         "Before returning a write/delete tool action, write a brief human confirmation message in `reply` (never claim it already happened before they tap Confirm). "
@@ -363,14 +368,16 @@ def _server_tool_context(action: str, data: object) -> str:
         return "Tool [drive_search]: " + (" | ".join(items) if items else "empty")
     if action == "drive_read" and isinstance(data, dict):
         item_id = f'id={data["id"]} ' if data.get("id") else ""
-        return f'Tool [drive_read]: {item_id}name="{clean(data.get("name"), 80)}" text="{clean(data.get("text"), 2000)}"'
+        size_note = f' size_bytes={data["size"]}' if data.get("size") else ""
+        large_note = " too_large=true" if data.get("too_large") else ""
+        return f'Tool [drive_read]: {item_id}name="{clean(data.get("name"), 80)}"{size_note}{large_note} text="{clean(data.get("text"), 2000)}"'
     if action == "memory_search" and isinstance(data, list):
         items = [f'{idx}. {clean(m.get("text") if isinstance(m, dict) else m, 240)}' for idx, m in enumerate(data[:6], start=1)]
         return "Tool [memory_search]: " + (" | ".join(items) if items else "empty")
     return f"Tool [{action}]: {clean(json.dumps(data), 400)}"
 
 
-def _should_continue_after_read(message: str, action: str, step: int, max_steps: int) -> bool:
+def _should_continue_after_read(message: str, action: str, step: int, max_steps: int, result: object = None) -> bool:
     if step >= max_steps - 1:
         return False
     if action == "memory_search":
@@ -384,9 +391,11 @@ def _should_continue_after_read(message: str, action: str, step: int, max_steps:
             )
         )
     if action in ("mail_read", "draft_read", "drive_read"):
+        if isinstance(result, dict) and result.get("too_large"):
+            return True
         return bool(
             re.search(
-                r"\b(?:summarize|summary|bullet|bullets|explain|what does|what did|compare|reply|forward|answer|extract)\b",
+                r"\b(?:why|summarize|summary|bullet|bullets|explain|what does|what did|compare|reply|forward|answer|extract)\b",
                 message,
                 re.I,
             )
@@ -557,7 +566,7 @@ async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
             if "result" not in res:
                 return _attach_results(res, steps)
             steps.append({"action": res["action"], "result": res["result"]})
-            if not _should_continue_after_read(body.message, res["action"], step, MAX_READ_STEPS):
+            if not _should_continue_after_read(body.message, res["action"], step, MAX_READ_STEPS, res.get("result")):
                 return _attach_results(res, steps)
             history = [*history, _server_tool_context(res["action"], res["result"])]
     except (ValueError, ValidationError):
@@ -650,7 +659,7 @@ async def turn_stream(body: Turn, user_id: UUID = Depends(get_current_user_id)):
                     yield sse("done", _attach_results(res, steps))
                     return
                 steps.append({"action": res["action"], "result": res["result"]})
-                if not _should_continue_after_read(body.message, res["action"], step, MAX_READ_STEPS):
+                if not _should_continue_after_read(body.message, res["action"], step, MAX_READ_STEPS, res.get("result")):
                     yield sse("done", _attach_results(res, steps))
                     return
                 step_history = [*step_history, _server_tool_context(res["action"], res["result"])]
@@ -768,6 +777,32 @@ def _html_to_text(raw_html: str) -> str:
     return _clean_email_text(text)
 
 
+def _extract_pdf_text(raw: bytes, max_chars: int = 20000) -> str:
+    try:
+        from pypdf import PdfReader
+
+        reader = PdfReader(io.BytesIO(raw))
+        chunks: list[str] = []
+        total = 0
+        for page in reader.pages[:25]:
+            page_text = (page.extract_text() or "").strip()
+            if not page_text:
+                continue
+            chunks.append(page_text)
+            total += len(page_text)
+            if total >= max_chars:
+                break
+        text = "\n\n".join(chunks).strip()
+        if not text:
+            return "No extractable text found in this PDF (it may contain scanned images)."
+        if len(text) > max_chars:
+            return text[:max_chars] + "\n…"
+        return text
+    except Exception:
+        logger.warning("Failed to parse PDF bytes")
+        return "Could not extract readable text from this PDF. Use Open in Drive to view the file."
+
+
 def execute(service, action, args):
     if action not in FIELDS:
         raise HTTPException(422, "Unsupported action")
@@ -796,23 +831,65 @@ def execute(service, action, args):
             raise HTTPException(409, "Connect Drive in My Apps")
         files = api.files()
         if action == "drive_search":
-            term = args["query"].replace("\\", "\\\\").replace("'", "\\'")
+            query = (args.get("query") or "").strip()
+            if not query or query.lower() in {"*", "all", "recent", "files"}:
+                q = "trashed=false"
+            elif query.lower() in {"pdf", "pdfs", ".pdf"}:
+                q = "trashed=false and (mimeType='application/pdf' or name contains 'pdf')"
+            else:
+                term = query.replace("\\", "\\\\").replace("'", "\\'")
+                q = f"trashed=false and name contains '{term}'"
             return files.list(
-                q=f"trashed=false and name contains '{term}'",
-                fields="files(id,name,mimeType)",
+                q=q,
+                orderBy="modifiedTime desc",
+                fields="files(id,name,mimeType,webViewLink,size)",
                 pageSize=10,
             ).execute()
         if action == "drive_read":
-            info = files.get(fileId=key, fields="name,mimeType,size").execute()
-            if int(info.get("size", 0)) > 100000:
-                raise HTTPException(413, "Choose a smaller document")
-            if info["mimeType"] == "application/vnd.google-apps.document":
+            info = files.get(fileId=key, fields="name,mimeType,size,webViewLink").execute()
+            mime = info.get("mimeType") or ""
+            size = int(info.get("size", 0) or 0)
+            max_bytes = 10_000_000 if mime == "application/pdf" else 500_000
+            if size > max_bytes:
+                size_mb = round(size / (1024 * 1024), 2)
+                return {
+                    "id": key,
+                    "name": info["name"],
+                    "mimeType": mime,
+                    "size": size,
+                    "webViewLink": info.get("webViewLink"),
+                    "too_large": True,
+                    "text": (
+                        f'"{info["name"]}" is {size_mb} MB, which exceeds the {max_bytes // 1_000_000 or 1} MB '
+                        f'inline preview limit. Open it directly in Google Drive above.'
+                    ),
+                }
+            if mime == "application/vnd.google-apps.document":
                 raw = files.export_media(fileId=key, mimeType="text/plain").execute()
-            elif info["mimeType"].startswith("text/"):
+                text = raw[:20000].decode(errors="replace")
+            elif mime == "application/pdf":
                 raw = files.get_media(fileId=key).execute()
+                text = _extract_pdf_text(raw, max_chars=20000)
+            elif mime.startswith("text/") or mime in {"application/json", "application/xml"}:
+                raw = files.get_media(fileId=key).execute()
+                text = raw[:20000].decode(errors="replace")
             else:
-                return info
-            return {"name": info["name"], "text": raw[:10000].decode(errors="replace")}
+                return {
+                    "id": key,
+                    "name": info["name"],
+                    "mimeType": mime,
+                    "size": size,
+                    "webViewLink": info.get("webViewLink"),
+                    "text": f"Inline preview isn't supported for {mime or 'this file type'}. Use Open in Drive above.",
+                }
+            return {
+                "id": key,
+                "name": info["name"],
+                "mimeType": mime,
+                "size": size,
+                "webViewLink": info.get("webViewLink"),
+                "text": text,
+            }
         if action == "drive_create":
             media = MediaIoBaseUpload(
                 io.BytesIO(args["body"].encode()), mimetype="text/plain"

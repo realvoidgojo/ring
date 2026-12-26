@@ -379,3 +379,58 @@ async def test_refresh_user_persona_extracts_facts_without_creating_tasks(monkey
         saved = save_profile.call_args.args[1]
         assert "Blue mountain bike named CobaltTrail" in saved["facts"]
         assert "Cycling" in saved["recurring_topics"]
+
+
+@pytest.mark.parametrize(
+    "request_text",
+    [
+        "9th",
+        "The ninth internship one final PDF, open that.",
+        "9. INTERNSHIP 1 - FINAL.pdf open this",
+        "INTERNSHIP 1 - FINAL.pdf open this",
+    ],
+)
+def test_resolve_drive_ordinals_and_list_prefixes(request_text):
+    drive_list = (
+        'Tool [drive_search]: '
+        '1. id=d1 name="30 Days AI Agent Roadmap.pdf" | '
+        '9. id=d9 name="INTERNSHIP 1 - FINAL.pdf"'
+    )
+    plan = assistant.Plan(reply="", action="drive_read", args={"id": "ninth"})
+    assert assistant.validate_plan(plan, [drive_list, request_text]) is None
+    assert plan.args["id"] == "d9"
+
+
+def test_drive_search_allows_empty_query_and_lists_recent():
+    from unittest.mock import MagicMock
+
+    plan = assistant.Plan(reply="Listing your recent Drive files.", action="drive_search", args={})
+    assert assistant.validate_plan(plan, ["You: List my Google Drive files."]) is None
+    assert plan.args == {"query": ""}
+
+    service = MagicMock()
+    files_resource = service.get_drive_service.return_value.files.return_value
+    files_resource.list.return_value.execute.return_value = {"files": []}
+
+    assistant.execute(service, "drive_search", {"query": ""})
+    assert files_resource.list.call_args.kwargs["q"] == "trashed=false"
+
+    assistant.execute(service, "drive_search", {"query": "PDFs"})
+    assert "application/pdf" in files_resource.list.call_args.kwargs["q"]
+
+
+def test_drive_read_large_file_explains_gracefully_with_link():
+    from unittest.mock import MagicMock
+
+    service = MagicMock()
+    files_resource = service.get_drive_service.return_value.files.return_value
+    files_resource.get.return_value.execute.return_value = {
+        "name": "INTERNSHIP 1 - FINAL.pdf",
+        "mimeType": "application/pdf",
+        "size": str(15 * 1024 * 1024),
+        "webViewLink": "https://drive.google.com/file/d/d9/view",
+    }
+    res = assistant.execute(service, "drive_read", {"id": "d9"})
+    assert res["too_large"] is True
+    assert res["webViewLink"] == "https://drive.google.com/file/d/d9/view"
+    assert "INTERNSHIP 1 - FINAL.pdf" in res["text"]
