@@ -217,7 +217,7 @@ class GoogleService:
         return self._build_service("drive", "v3", "enabled_drive")
 
     def get_gmail_service(self):
-        return self._build_service("gmail", "v3", "enabled_mail")
+        return self._build_service("gmail", "v1", "enabled_mail")
 
     def get_status(self) -> dict:
         try:

@@ -515,3 +515,19 @@ def test_mail_read_returns_html_part():
     res = assistant.execute(service, "mail_read", {"id": "m1"})
     assert res["text"] == "Hi plain"
     assert res["html"] == "<div><b>Hi</b></div>"
+
+
+def test_google_service_discovery_versions():
+    from app.services import google_service as gs_mod
+
+    svc = GoogleService(uid)
+    with (
+        patch.object(svc, "get_status", return_value={"connected": True, "enabled_mail": True, "enabled_drive": True, "enabled_calendar": True}),
+        patch.object(svc, "get_credentials", return_value=MagicMock()),
+        patch.object(gs_mod, "build") as build_mock,
+    ):
+        svc.get_gmail_service()
+        svc.get_drive_service()
+        svc.get_calendar_service()
+    versions = [(c.args[0], c.args[1]) for c in build_mock.call_args_list]
+    assert versions == [("gmail", "v1"), ("drive", "v3"), ("calendar", "v3")]
