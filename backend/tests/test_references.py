@@ -149,6 +149,53 @@ def test_reminder_followup_with_model_phrasing():
     ]
     assert assistant.validate_plan(plan, history) is None
 
+    two_step_history = [
+        "You: Set a reminder",
+        "Ring: What should the reminder be for?",
+        "You: To learn today's topic",
+        "Ring: When would you like to be reminded to learn today's topic?",
+        "Today at 6 PM",
+    ]
+    assert assistant.validate_plan(plan, two_step_history) is None
+
+    remember_to = assistant.Plan(
+        reply="",
+        action="reminder_create",
+        args={"title": "Learn topic", "remind_at": "2099-01-01T18:00:00+00:00"},
+    )
+    assert assistant.validate_plan(remember_to, ["You: Remember me to learn today's topic"]) is None
+
+
+@pytest.mark.asyncio
+async def test_memory_fallback_runs_when_model_skips_search(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "groq_api_key", "test")
+    uid = uuid4()
+    replies = [
+        '{"action":"","args":{},"reply":"I do not have a record of your mountain bike."}',
+        '{"action":"","args":{},"reply":"Your mountain bike is named Cobalt Trials."}',
+    ]
+    llm = MagicMock()
+    llm.chat.completions.create = AsyncMock(
+        side_effect=[MagicMock(choices=[MagicMock(message=MagicMock(content=r))]) for r in replies]
+    )
+
+    with (
+        patch.object(assistant, "_get_client", return_value=llm),
+        patch.object(
+            assistant,
+            "execute",
+            return_value=[{"text": "You: My mountain bike is Cobalt Trials", "score": 0.9}],
+        ) as exec_mock,
+        patch.object(assistant, "get_user_profile", return_value={"preferences": []}),
+    ):
+        res = await assistant.turn(assistant.Turn(message="What did I named my mountain bike?"), uid)
+        exec_mock.assert_called_once()
+        assert "Cobalt Trials" in res["reply"]
+        assert res["action"] == "memory_search"
+
 
 @pytest.mark.asyncio
 async def test_multi_step_read_and_summarize(monkeypatch):

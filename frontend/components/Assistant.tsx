@@ -289,7 +289,7 @@ export function Assistant({
         audioCtx.current = ctx;
         if (ctx.state === "suspended") await ctx.resume();
         if (!activeVoice.current || voiceSession.current !== session) return;
-        const detect = createEndpointDetector(650);
+        const detect = createEndpointDetector(1100);
         const source = ctx.createMediaStreamSource(stream);
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 2048;

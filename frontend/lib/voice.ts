@@ -1,5 +1,5 @@
 // 50 ms RMS samples. Ignore isolated clicks and allow pauses within a sentence.
-export function createEndpointDetector(silenceMs = 650) {
+export function createEndpointDetector(silenceMs = 1100) {
   let floor = 0.003;
   let voiced = 0;
   let started = false;

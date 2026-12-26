@@ -5,10 +5,10 @@ import { createEndpointDetector, formatToolContext, parseToolEvent, turnHistory 
 test("a short pause continues the turn and sustained silence sends once", () => {
   const sample = createEndpointDetector();
   for (const time of [0, 50, 100]) sample(.08, time);
-  assert.equal(sample(0, 600), "speaking");
-  assert.equal(sample(.08, 650), "speaking");
-  assert.equal(sample(0, 1300), "send");
-  assert.equal(sample(0, 1350), "done");
+  assert.equal(sample(0, 800), "speaking");
+  assert.equal(sample(.08, 850), "speaking");
+  assert.equal(sample(0, 1950), "send");
+  assert.equal(sample(0, 2000), "done");
 });
 
 test("keep current results after 100 turns without accepting fake rows in subjects", () => {
