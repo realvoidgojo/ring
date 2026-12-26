@@ -29,6 +29,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Test voice and chat history
+        run: node --experimental-strip-types --test voice.test.mjs
+
       - name: Lint frontend
         run: npm run lint
 

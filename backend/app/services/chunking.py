@@ -1,20 +1,21 @@
-from __future__ import annotations
-
-
 def chunk_transcript(transcript: str, max_chars: int = 900) -> list[str]:
-    paragraphs = [p.strip() for p in transcript.split("\n\n") if p.strip()]
-    chunks: list[str] = []
-    current = ""
-    for paragraph in paragraphs:
-        if len(current) + len(paragraph) + 2 <= max_chars:
-            current = f"{current}\n\n{paragraph}".strip()
-        else:
-            if current:
-                chunks.append(current)
-            current = paragraph
-    if current:
-        chunks.append(current)
-    if not chunks:
-        chunks = [transcript.strip()]
-    return [c for c in chunks if c]
-
+    """Preserve exact source spans, including in long single-turn messages."""
+    if max_chars < 1:
+        raise ValueError("max_chars must be positive")
+    chunks = []
+    start = 0
+    while start < len(transcript):
+        end = start + max_chars
+        if end < len(transcript):
+            for separator in ("\n\n", "\n", ". ", " "):
+                boundary = transcript.rfind(separator, start + max_chars // 2, end)
+                if boundary >= 0:
+                    end = boundary + len(separator)
+                    break
+        chunk = transcript[start:end].strip()
+        if chunk:
+            chunks.append(chunk)
+        if end >= len(transcript):
+            break
+        start = end - min(100, max_chars // 8)
+    return chunks

@@ -30,7 +30,7 @@ import {
   type Line,
   type Proposal,
 } from "./ToolCards";
-import { createEndpointDetector, formatToolContext } from "@/lib/voice";
+import { turnHistory, createEndpointDetector, formatToolContext } from "@/lib/voice";
 
 const QUICK_PROMPTS = [
   "Check recent emails",
@@ -779,7 +779,7 @@ export function Assistant({
     }
   }
 
-  async function send(text: string) {
+  async function send(text: string, label?: string) {
     const message = text.trim();
     if (!message) return;
     setBusy(true);
@@ -788,7 +788,7 @@ export function Assistant({
     follow.current = true;
     if (activeVoice.current) setVoicePhase("Thinking…");
 
-    const userLine: Line = { who: "You", text: message };
+    const userLine: Line = { who: "You", text: label ?? message };
     const placeholderIndex = linesRef.current.length + 1;
     const withPlaceholder: Line[] = [...linesRef.current, userLine, { who: "Ring", text: "" }];
     setLines(withPlaceholder);
@@ -824,7 +824,7 @@ export function Assistant({
       const data = await streamAssistantTurn(
         {
           message,
-          history: dialogue.current.slice(-20),
+          history: turnHistory(dialogue.current),
           zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
         (delta) => {
@@ -894,10 +894,13 @@ export function Assistant({
       if (choice === "confirm") {
         window.dispatchEvent(new CustomEvent("ring:action-completed", { detail: { action: executedAction } }));
       }
-      const statusText = choice === "cancel" ? "Cancelled." : "Completed.";
+      const saved: Record<string, string> = {
+        task_create: "Task added.", reminder_create: "Reminder set.", memory_save: "Saved to memory.",
+      };
+      const statusText = choice === "cancel" ? "Cancelled." : saved[executedAction] ?? "Completed.";
       const additions: Line[] = [{ who: "Ring", text: statusText }];
       dialogue.current.push("Ring: " + statusText);
-      if (data.result !== undefined && data.result !== null) {
+      if (!saved[executedAction] && data.result !== undefined && data.result !== null) {
         const source = executedAction === "memory_search" ? "Memory" : "Google";
         additions.push({ who: source, result: { action: executedAction, data: data.result } });
         const ctx = formatToolContext(executedAction, data.result);
@@ -1125,7 +1128,7 @@ export function Assistant({
                             action={line.result.action}
                             data={line.result.data}
                             disabled={busy || !!proposal || !!voicePhase}
-                            onFollowUp={(prompt) => void send(prompt)}
+                            onFollowUp={(prompt, label) => void send(prompt, label)}
                           />
                         ) : (
                           <div className="w-full text-sm leading-relaxed text-zinc-100 whitespace-pre-wrap break-words">

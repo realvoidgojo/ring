@@ -171,6 +171,11 @@ def delete_conversation(
     existing = DB.get_by_id("conversations", str(conversation_id))
     if not existing or existing["user_id"] != str(user_id):
         raise HTTPException(status_code=404, detail="Conversation not found")
+    DB.execute(
+        "DELETE FROM memory_vectors WHERE user_id = %s AND kind = 'chunk' "
+        "AND payload->>'conversation_id' = %s",
+        (str(user_id), str(conversation_id)),
+    )
     DB.delete("conversations", str(conversation_id))
     return {"ok": True}
 

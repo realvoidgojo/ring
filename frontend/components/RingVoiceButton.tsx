@@ -5,7 +5,7 @@ import type Vapi from "@vapi-ai/web";
 import { Phone, PhoneOff, Settings2, Sparkles } from "lucide-react";
 import { getRealUserId } from "@/lib/user";
 import { ActionReview, ToolResultCard, type Proposal, type ToolResultPayload } from "./ToolCards";
-import { callOptions, formatToolContext, parseToolEvent } from "@/lib/voice";
+import { turnHistory, callOptions, formatToolContext, parseToolEvent } from "@/lib/voice";
 import { createConversation, getVoiceTools, postAuthenticated } from "@/lib/api";
 
 const ENV_ASSISTANT_ID = process.env.NEXT_PUBLIC_VAPI_ASSISTANT_ID || "";
@@ -39,10 +39,10 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
     el.scrollTop = review ? review.offsetTop : el.scrollHeight;
   }, [lines, proposal, result]);
 
-  function notify(content: string, respond = true) {
+  function notify(content: string, respond = true, role: "assistant" | "system" = "system") {
     try {
       client.current?.send({
-        type: "add-message", message: { role: "system", content },
+        type: "add-message", message: { role, content },
         triggerResponseEnabled: respond,
       });
     } catch {
@@ -62,7 +62,7 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
         notify("The user cancelled the review. Do not retry.");
       } else {
         setStatus(action.replaceAll("_", " ") + " completed.");
-        if (data.result != null) setResult({action, data: data.result});
+        if (data.result != null && !data.result.saved) setResult({action, data: data.result});
         // Send status only. Provider data stays in the signed-in browser.
         notify("Ring confirmed " + action + " completed. Results are on the user's screen. Do not repeat the operation.");
         window.dispatchEvent(new CustomEvent("ring:action-completed", { detail: { action } }));
@@ -145,7 +145,7 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
           setStatus("Preparing review…");
           try {
             const prepared = await postAuthenticated("/api/assistant/tools/prepare", {
-              ...calls[0], transcript: userTurns.current.join("\n").slice(-12000),
+              ...calls[0], transcript: turnHistory(userTurns.current, 12000).join("\n"),
             });
             if (client.current !== instance) return;
             setStatus("");
@@ -156,7 +156,7 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
                 const ctx = formatToolContext(prepared.action, prepared.result);
                 if (ctx) userTurns.current.push(ctx);
                 notify(
-                  `Ring loaded ${prepared.action}. ${ctx}. Summarize briefly for the caller without reading raw IDs.`
+                  `Ring loaded ${prepared.action}. ${ctx}. Summarize briefly for the caller without reading raw IDs.`, true, "assistant"
                 );
               } else {
                 notify("Ask this follow-up question: " + prepared.reply);
@@ -318,11 +318,11 @@ export function RingVoiceButton({ onReview }: { onReview: (message: string) => v
             <ToolResultCard
               {...result}
               disabled={busy || !!proposal || (phase !== "active" && phase !== "idle")}
-              onFollowUp={(prompt) => {
+              onFollowUp={(prompt, label) => {
                 if (phase === "active" && client.current) {
                   userTurns.current.push(prompt);
                   transcript.current += `You: ${prompt}\n`;
-                  setLines((prev) => [...prev, { role: "You", text: prompt }]);
+                  setLines((prev) => [...prev, { role: "You", text: label }]);
                   try {
                     client.current.send({
                       type: "add-message",

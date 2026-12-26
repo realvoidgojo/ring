@@ -53,7 +53,7 @@ export function MemoryGraph({
     const categories = [
       { key: "facts", label: "Facts", group: "FACTS", color: "#00b29c" },
       { key: "people", label: "People", group: "PERSON", color: "#ec4899" },
-      { key: "projects", label: "Projects", group: "TOPIC", color: "#0ea5e9" },
+      { key: "projects", label: "Projects", group: "PROJECT", color: "#0ea5e9" },
       { key: "preferences", label: "Preferences", group: "PREFERENCE", color: "#10b981" },
       { key: "recurring_topics", label: "Topics", group: "TOPIC", color: "#f59e0b" },
       { key: "tasks", label: "Tasks", group: "COMMITMENT", color: "#3b82f6" },

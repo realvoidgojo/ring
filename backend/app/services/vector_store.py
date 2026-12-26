@@ -47,20 +47,62 @@ def upsert_conversation_chunks(user_id, conversation_id, chunks, embeddings, tag
         DB.upsert("memory_vectors", rows)
 
 
-def search_user_context(user_id, embedding, limit=5):
-    return [
-        dict(row["payload"], score=row["score"])
-        for row in _search(user_id, "chunk", embedding, limit)
-    ]
+def search_user_context(user_id, embedding, limit=5, query=""):
+    # Only return evidence still present in a conversation owned by this user.
+    rows = DB.query(
+        """
+        WITH evidence AS (
+            SELECT v.payload, v.embedding, c.created_at
+            FROM memory_vectors v
+            JOIN conversations c ON c.user_id = v.user_id
+                AND c.id::text = v.payload->>'conversation_id'
+            WHERE v.user_id = %s AND v.kind = 'chunk'
+                AND strpos(c.transcript, v.payload->>'text') > 0
+            UNION ALL
+            SELECT jsonb_build_object('text', payload->>'summary', 'timestamp', created_at),
+                   embedding, created_at
+            FROM memory_vectors WHERE user_id = %s AND kind = 'node' AND payload->>'source' = 'explicit'
+        ), candidates AS (
+            SELECT v.payload, v.created_at,
+                   coalesce(1 - (v.embedding <=> %s::vector), 0) AS similarity,
+                   ts_rank_cd(to_tsvector('simple', v.payload->>'text'),
+                              websearch_to_tsquery('simple', %s)) AS lexical
+            FROM evidence v
+        )
+        SELECT payload, similarity + least(lexical * 3, 0.5) AS score
+        FROM candidates WHERE similarity >= 0.45 OR lexical > 0
+        ORDER BY score DESC, created_at DESC LIMIT %s
+        """,
+        (str(user_id), str(user_id), _format_vector(embedding), query[:512], limit * 3),
+    )
+    results, seen = [], set()
+    for row in rows:
+        key = " ".join(row["payload"]["text"].casefold().split())
+        if key and key not in seen:
+            seen.add(key)
+            results.append(dict(row["payload"], score=row["score"]))
+            if len(results) == limit:
+                break
+    return results
 
 
 def get_user_profile(user_id):
-    row = DB.get_by_id("memory_profiles", str(user_id), "user_id")
-    return (
-        row["profile"]
-        if row
-        else {"people": [], "projects": [], "preferences": [], "topics": []}
+    # Count independent first-person statements only, never assistant or tool text.
+    rows = DB.query(
+        """
+        SELECT lower(trim(trailing '.! ' FROM trim(msg->>'text'))) AS preference
+        FROM conversations c CROSS JOIN LATERAL jsonb_array_elements(
+            CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]' END
+        ) msg
+        WHERE c.user_id = %s AND msg->>'who' = 'You'
+          AND msg->>'text' ~* '^I (prefer|like|usually|always) [^?!.]{2,100}[.!]?$'
+          AND c.created_at >= now() - interval '90 days'
+        GROUP BY 1 HAVING count(DISTINCT (c.created_at AT TIME ZONE 'UTC')::date) >= 3
+        ORDER BY max(c.created_at) DESC LIMIT 12
+        """, (str(user_id),)
     )
+    return {"people": [], "projects": [], "topics": [],
+            "preferences": [row["preference"] for row in rows]}
 
 
 def upsert_user_profile(user_id, profile):
@@ -123,7 +165,14 @@ def search_memory_graph(
     limit: int = 10,
     temporal_weight: float = 0.0,
 ) -> list[dict]:
-    results = _search(user_id, "node", query_vector, limit)
+    if any(query_vector):
+        results = _search(user_id, "node", query_vector, limit)
+    else:
+        results = DB.query(
+            "SELECT id, payload, 0 AS score FROM memory_vectors "
+            "WHERE user_id = %s AND kind = 'node' ORDER BY created_at DESC LIMIT %s",
+            (str(user_id), limit),
+        )
     scored_results = []
     now = datetime.now(timezone.utc)
     from app.services.temporal_service import TemporalMetadata

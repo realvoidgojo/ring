@@ -1,6 +1,6 @@
 # Ring
 
-Ring turns a conversation into tasks, reminders and searchable memories. A signed-in user can also review a proposed action before Ring uses a connected Google Workspace account.
+Ring indexes saved chats for recall. Tasks, reminders and memory graph entries require an explicit request and confirmation in chat. Saving or closing a conversation never creates those items. A signed-in user can also review a proposed action before Ring uses a connected Google Workspace account.
 
 ## Portfolio demo
 
@@ -23,7 +23,7 @@ Open [the demo](http://localhost:3000/demo). The dashboard also shows sample rec
 | Next.js 15 | Browser interface, Google sign-in callback, voice and action review |
 | FastAPI on Python 3.12 | Google OAuth + PKCE login, HS256 JWT verification, provider execution |
 | Prisma Postgres + pgvector | Application data, OAuth tokens, short-lived proposals and 768-d vector search (no inactivity pausing) |
-| Groq | Dialogue, action planning and structured extraction |
+| Groq | Dialogue, speech transcription and action planning |
 | Gemini | 768-dimensional embeddings |
 | Optional providers | Google Workspace, Vapi and Brevo |
 
@@ -90,3 +90,10 @@ See [DEPLOYMENT.md](DEPLOYMENT.md) for complete step-by-step instructions coveri
 - **Database & pgvector**: from the repository root, install `npm install --prefix db/tests --no-save @electric-sql/pglite @electric-sql/pglite-pgvector` and run `node db/tests/smoke.mjs`.
 - **Frontend**: from `frontend/`, run `npm ci`, `npm audit`, `npm run lint`, and `npm run build`.
 - **Demo**: open `/demo`, enter a subject, recipient and body, confirm the draft, and reload (it resets cleanly without network calls).
+
+
+### Personalization and recall
+
+Ring derives preferences from short first-person statements in saved chat messages. A matching statement must occur on at least three separate UTC days within 90 days. Only the most recent twelve qualifying statements are used. Previously inferred profiles are left in storage and excluded from new recommendations. Deleting the supporting chats changes the next lookup.
+
+Search combines keyword and embedding matches from indexed chats and explicitly saved memories. Keyword fallback works on already indexed content if embedding requests fail. Free hands-free mode uses browser audio and Groq quotas. Vapi calls are optional and billed separately.

@@ -240,7 +240,7 @@ def test_action_requires_review(signed_in, monkeypatch):
             execute.assert_called_once()
 
 
-@pytest.mark.parametrize("action,fields", assistant.FIELDS.items())
+@pytest.mark.parametrize("action,fields", [(a, f) for a, f in assistant.FIELDS.items() if a not in assistant.PERSONAL])
 def test_google_dispatch(action, fields):
     if action == "memory_search":
         with (
@@ -248,7 +248,7 @@ def test_google_dispatch(action, fields):
             patch.object(assistant, "search_user_context") as search,
         ):
             assistant.execute(GoogleService(uid), action, {"query": "meeting"})
-            search.assert_called_once_with(uid, [1], limit=5)
+            search.assert_called_once_with(uid, [1], limit=5, query="meeting")
         return
     service = MagicMock()
     result = assistant.execute(service, action, {k: "example" for k in fields})
@@ -260,8 +260,6 @@ def test_google_dispatch(action, fields):
 async def test_transcript_survives_ai_failure():
     with (
         patch.object(pipeline.DB, "upsert") as save,
-        patch.object(pipeline, "get_user_profile", return_value={}),
-        patch.object(pipeline, "process_full_conversation", side_effect=RuntimeError),
         patch.object(pipeline, "embed_text", side_effect=RuntimeError),
     ):
         save.return_value.data = [{"transcript": "hello"}]

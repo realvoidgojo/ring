@@ -172,7 +172,7 @@ function decodeSnippet(text: string) {
   });
 }
 
-export type Proposal = { pending: string; action: string; args: Record<string, string> };
+export type Proposal = { target?: string; pending: string; action: string; args: Record<string, string> };
 export type ToolResultPayload = { action: string; data: any };
 export type Line = { who: string; text?: string; result?: ToolResultPayload };
 
@@ -207,7 +207,7 @@ export function ToolResultCard({
 }: {
   action: string;
   data: any;
-  onFollowUp: (prompt: string) => void;
+  onFollowUp: (prompt: string, label: string) => void;
   disabled: boolean;
 }) {
 
@@ -217,7 +217,7 @@ export function ToolResultCard({
       if (data.length === 0) return <p className="text-xs text-zinc-400">No matching emails found.</p>;
       return (
         <div className="divide-y divide-zinc-800">
-          {data.map((m: any) => {
+          {data.map((m: any, position: number) => {
             const headers = m?.payload?.headers;
             const subject = headerVal(headers, "Subject") || "(No subject)";
             const from = headerVal(headers, "From");
@@ -230,12 +230,12 @@ export function ToolResultCard({
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-2 min-w-0">
                     <Mail className="h-4 w-4 text-ringaccent shrink-0" />
-                    <span className="font-medium text-sm text-white truncate">{subject}</span>
+                    <span className="font-medium text-sm text-white truncate">{position + 1}. {subject}</span>
                   </div>
                   <button
                     type="button"
                     disabled={disabled}
-                    onClick={() => onFollowUp(`Read email ${m.id}`)}
+                    onClick={() => onFollowUp(`Read email reference: ${m.id}`, "Read email " + (position + 1))}
                     className="shrink-0 rounded-lg border border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent transition-colors disabled:opacity-50"
                   >
                     Read
@@ -271,19 +271,19 @@ export function ToolResultCard({
       if (drafts.length === 0) return <p className="text-xs text-zinc-400">No drafts found.</p>;
       return (
         <div className="space-y-2">
-          {drafts.map((d: any) => (
+          {drafts.map((d: any, position: number) => (
             <div
               key={d.id}
               className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 px-3.5 py-2.5"
             >
               <div className="flex items-center gap-2 min-w-0">
                 <Mail className="h-4 w-4 text-ringaccent shrink-0" />
-                <span className="text-xs text-zinc-300 truncate">Draft ID: {d.id}</span>
+                <span className="text-xs text-zinc-300 truncate">Draft {position + 1}</span>
               </div>
               <button
                 type="button"
                 disabled={disabled}
-                onClick={() => onFollowUp(`Read draft ${d.id}`)}
+                onClick={() => onFollowUp(`Read draft reference: ${d.id}`, "Read draft " + (position + 1))}
                 className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent"
               >
                 Read
@@ -299,7 +299,7 @@ export function ToolResultCard({
       if (items.length === 0) return <p className="text-xs text-zinc-400">No upcoming events.</p>;
       return (
         <div className="divide-y divide-zinc-800">
-          {items.map((ev: any) => (
+          {items.map((ev: any, position: number) => (
             <div
               key={ev.id}
               className="flex items-start justify-between gap-3 py-4"
@@ -308,7 +308,7 @@ export function ToolResultCard({
                 <div className="flex items-center gap-2">
                   <CalendarIcon className="h-4 w-4 text-ringaccent shrink-0" />
                   <span className="font-medium text-sm text-white truncate">
-                    {ev.summary || "Untitled event"}
+                    {position + 1}. {ev.summary || "Untitled event"}
                   </span>
                 </div>
                 <p className="text-xs text-zinc-400">
@@ -337,7 +337,7 @@ export function ToolResultCard({
       if (files.length === 0) return <p className="text-xs text-zinc-400">No Drive files found.</p>;
       return (
         <div className="divide-y divide-zinc-800">
-          {files.map((f: any) => (
+          {files.map((f: any, position: number) => (
             <div
               key={f.id}
               className="flex items-center justify-between gap-3 py-4"
@@ -345,14 +345,14 @@ export function ToolResultCard({
               <div className="min-w-0 space-y-0.5">
                 <div className="flex items-center gap-2">
                   <FileText className="h-4 w-4 text-ringaccent shrink-0" />
-                  <span className="font-medium text-sm text-white truncate">{f.name}</span>
+                  <span className="font-medium text-sm text-white truncate">{position + 1}. {f.name}</span>
                 </div>
                 <p className="text-xs text-zinc-400 truncate">{f.mimeType}</p>
               </div>
               <button
                 type="button"
                 disabled={disabled}
-                onClick={() => onFollowUp(`Read Drive file ${f.id}`)}
+                onClick={() => onFollowUp(`Read Drive file reference: ${f.id}`, "Read file " + (position + 1))}
                 className="shrink-0 rounded-lg border border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent"
               >
                 Read
@@ -437,8 +437,8 @@ export function ActionReview({proposal, busy, decide}: {
               <div className="grid gap-2.5 text-sm">
                 {Object.entries(proposal.args).map(([key, value]) => (
                   <div key={key} className="rounded-lg bg-zinc-900/80 px-3 py-2 break-words whitespace-pre-wrap">
-                    <span className="block text-xs capitalize text-zinc-400">{key}</span>
-                    <span className="text-zinc-100">{value}</span>
+                    <span className="block text-xs capitalize text-zinc-400">{key === "id" && proposal.target ? "Selected item" : key}</span>
+                    <span className="text-zinc-100">{key === "id" && proposal.target ? proposal.target : value}</span>
                   </div>
                 ))}
               </div>
