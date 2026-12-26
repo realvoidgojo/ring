@@ -15,6 +15,7 @@ def check(browser, width):
     page.set_default_timeout(5000)
     page.add_init_script("""localStorage.setItem('ring_user', JSON.stringify({id:'test'}))""")
     checks = []
+    attempts = []
     patches = []
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -30,6 +31,10 @@ def check(browser, width):
             checks.append(route.request.post_data_json)
             return route.fulfill(json=dict(run, id="3"))
         if path.endswith("/stream"):
+            attempts.append(route.request.post_data_json)
+            if len(attempts) == 1:
+                return route.fulfill(content_type="text/event-stream",
+                                     body='event: error\ndata: {"detail":"Service busy"}\n\n')
             return route.fulfill(content_type="text/event-stream",
                                  body='event: done\ndata: {"reply":"test reply"}\n\n')
         if route.request.method == "PATCH":
@@ -68,7 +73,12 @@ def check(browser, width):
     expect(dialog).to_have_count(0)
     page.get_by_role("textbox", name="Message").fill("check retry")
     button("Send").click()
+    expect(page.get_by_text("Service busy")).to_be_visible()
+    expect(page.get_by_role("textbox", name="Message")).to_have_value("check retry")
+    expect(page.get_by_role("log").get_by_text("check retry")).to_have_count(0)
+    button("Send").click()
     button("Retry save").click()
+    assert attempts[0] == attempts[1]
     expect(button("Retry save")).to_have_count(0)
     assert len(patches) == 2 and patches[0] == patches[1]
     assert "check retry" in patches[1]["transcript"]

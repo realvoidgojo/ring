@@ -167,7 +167,9 @@ export function Assistant({
       if (voiceRef.current?.isVoiceActive()) voiceRef.current.setVoicePhase("Thinking…");
 
       const userLine: Line = { who: "You", text: label ?? message };
-      const placeholderIndex = linesRef.current.length + 1;
+      const previousLines = linesRef.current;
+      const previousDialogueLength = dialogue.current.length;
+      const placeholderIndex = previousLines.length + 1;
       const withPlaceholder: Line[] = [...linesRef.current, userLine, { who: "Ring", text: "" }];
       setLines(withPlaceholder);
       linesRef.current = withPlaceholder;
@@ -236,9 +238,11 @@ export function Assistant({
         voiceRef.current?.speak(data.reply, !!data.pending);
       } catch (err: any) {
         voiceRef.current?.stopVoice();
-        const filtered = linesRef.current.filter((_, idx) => idx !== placeholderIndex);
-        setLines(filtered);
-        linesRef.current = filtered;
+        // Roll back the whole optimistic turn so retries cannot duplicate a failed message.
+        dialogue.current.length = previousDialogueLength;
+        setLines(previousLines);
+        linesRef.current = previousLines;
+        if (!label) setDraft((current) => current || message);
         setNotice(err?.message || "Could not reach Ring. Try again.");
       } finally {
         setBusy(false);
