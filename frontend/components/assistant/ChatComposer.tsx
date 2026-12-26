@@ -48,6 +48,7 @@ export function ChatComposer({
   onStopVoice,
   onFinishWhisperVoiceTurn,
 }: ChatComposerProps) {
+  const multiline = draft.includes("\n");
   return (
     <div className="mx-auto w-full max-w-3xl px-3 md:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 shrink-0 space-y-2">
       {demoDraft && (
@@ -148,7 +149,7 @@ export function ChatComposer({
             </div>
           )}
 
-          <div className="flex items-end gap-2">
+          <div className={multiline ? "flex flex-col gap-1" : "flex items-end gap-2"}>
             <textarea
               ref={textareaRef}
               rows={1}
@@ -168,10 +169,10 @@ export function ChatComposer({
               }}
               aria-label="Message"
               placeholder={dictating === "listening" ? "Speak now…" : "Ask anything"}
-              className="min-w-0 flex-1 resize-none bg-transparent py-2 pl-1 text-sm text-white placeholder:text-zinc-500 focus:outline-none disabled:opacity-60 max-h-40 overflow-y-auto"
+              className={`ring-scroll min-w-0 max-h-40 resize-none overflow-y-auto bg-transparent py-2 pl-1 pr-2 text-sm leading-relaxed text-white placeholder:text-zinc-500 focus:outline-none disabled:opacity-60 ${multiline ? "w-full" : "flex-1"}`}
             />
 
-            <div className="flex items-center gap-1 shrink-0 pb-0.5">
+            <div className="flex items-center gap-1 shrink-0 self-end pb-0.5">
               {canVoice && dictating === "idle" && !voicePhase && (
                 <>
                   <button

@@ -19,8 +19,14 @@ def check(browser, width):
     patches = []
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    calendar = (
+        "Here is your calendar.\n\n| Date | Time (IST) | Event |\n|---|:---:|---|\n"
+        "| **Dec 26, 2026** | 6 pm | Birthday |\n| | 10 pm | Party |\n"
+        "| Sep 15, 2027 | All day | Family \\| friends |\n\nMore details below."
+    )
     chat = dict(id="abc", transcript="You: hello\nRing: hi", summary="Test chat",
-                messages=[dict(who="You", text="hello"), dict(who="Ring", text="hi")])
+                messages=[dict(who="You", text="hello"), dict(who="Ring", text=calendar)])
+
     def api(route):
         path = urlsplit(route.request.url).path
         if path.startswith("/api/workflows"):
@@ -41,6 +47,10 @@ def check(browser, width):
             return route.fulfill(json=dict(conversation=chat, indexing_status="indexed",
                                            persona_status="succeeded"))
         return route.fulfill(json={
+            "/api/memory/profile": {"profile": {
+                "facts": [f"Saved fact {i} about a long-running personal project." for i in range(9)],
+                "topics": ["Cardamom tea"],
+            }},
             "/api/auth/profile": {"onboarded": True},
             "/api/conversations/abc": dict(conversation=chat, indexing_status="indexed",
                                            persona_status="failed"),
@@ -51,6 +61,17 @@ def check(browser, width):
     def button(name):
         return page.get_by_role("button", name=name, exact=True)
 
+    table = page.get_by_role("table")
+    expect(table.get_by_role("columnheader")).to_have_count(3)
+    expect(table.get_by_role("row")).to_have_count(4)
+    expect(table.locator("strong")).to_have_text("Dec 26, 2026")
+    expect(table.get_by_text("Family | friends")).to_be_visible()
+    expect(table.locator("tbody tr").nth(1).locator("td").first).to_have_text("")
+    box = page.get_by_role("textbox", name="Message")
+    box.fill(calendar * 3)
+    expect(box).to_have_value(calendar * 3)
+    assert box.evaluate("el => el.scrollHeight > el.clientHeight && getComputedStyle(el).scrollbarWidth === 'thin'")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     button("Retry profile update").click()
     expect(button("Retry profile update")).to_have_count(0)
     assert not patches
@@ -72,6 +93,15 @@ def check(browser, width):
     assert not workflow_requests, workflow_requests
     assert not errors, errors
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.goto(BASE + "/dashboard/memory")
+    expect(page.get_by_text("No preferences saved yet.")).to_be_visible()
+    expect(page.get_by_text("Cardamom tea")).to_be_visible()
+    assert page.locator("section").filter(has_text="No preferences saved yet.").last.bounding_box()["height"] < 110
+    button("Edit").first.click()
+    expect(page.get_by_role("textbox", name="Edit memory in Facts")).to_be_visible()
+    button("Cancel").click()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not errors, errors
     page.close()
     print("Passed", width)
 

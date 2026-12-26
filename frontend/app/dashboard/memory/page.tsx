@@ -168,13 +168,13 @@ export default function MemoryPage() {
   const renderSection = (title: string, category: MemoryCategory, emptyLabel: string) => {
     const entries = itemsFor(category);
     return (
-      <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-4">
-        <div className="flex items-center justify-between">
+      <section className="min-w-0">
+        <div className="flex items-baseline gap-2 pb-2">
           <h2 className="text-base font-medium text-white">{title}</h2>
           <span className="text-xs text-zinc-400">{entries.length}</span>
         </div>
         {entries.length > 0 ? (
-          <ul className="space-y-2 text-sm text-zinc-300">
+          <ul className="divide-y divide-zinc-800 border-y border-zinc-800 text-sm text-zinc-300">
             {entries.map((item) => {
               const rowKey = `${category}:${item.id}`;
               const isEditing = editingKey === rowKey;
@@ -182,12 +182,13 @@ export default function MemoryPage() {
               return (
                 <li
                   key={rowKey}
-                  className="rounded-lg bg-zinc-950/60 px-3 py-2 space-y-2"
+                  className="py-3"
                 >
                   {isEditing ? (
                     <div className="flex flex-wrap items-center gap-2">
                       <input
                         type="text"
+                        aria-label={`Edit memory in ${title}`}
                         value={editingValue}
                         onChange={(e) => setEditingValue(e.target.value)}
                         disabled={saving}
@@ -211,18 +212,14 @@ export default function MemoryPage() {
                       </button>
                     </div>
                   ) : (
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-1">
-                        <p className="text-zinc-200">{item.text}</p>
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
-                          <span className="rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-zinc-400">
-                            {sourceLabel(item.source)}
-                          </span>
-                          {dateText && <span>{dateText}</span>}
-                        </div>
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
+                      <p className="col-span-2 text-zinc-200 [overflow-wrap:anywhere] sm:col-span-1">{item.text}</p>
+                      <div className="col-start-1 row-start-2 flex flex-wrap items-center gap-x-2 text-xs text-zinc-400">
+                        <span>{sourceLabel(item.source)}</span>
+                        {dateText && <span>{dateText}</span>}
                       </div>
                       {!demo && (
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="col-start-2 row-start-2 flex items-center gap-1.5 sm:row-span-2 sm:row-start-1">
                           <button
                             type="button"
                             disabled={saving}
@@ -230,7 +227,7 @@ export default function MemoryPage() {
                               setEditingKey(rowKey);
                               setEditingValue(item.text);
                             }}
-                            className="rounded px-2 py-0.5 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                            className="rounded px-2 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800 hover:text-zinc-200"
                           >
                             Edit
                           </button>
@@ -238,7 +235,7 @@ export default function MemoryPage() {
                             type="button"
                             disabled={saving}
                             onClick={() => void handleDeleteItem(item, category)}
-                            className="rounded px-2 py-0.5 text-xs text-zinc-400 hover:bg-red-950/60 hover:text-red-300"
+                            className="rounded px-2 py-1.5 text-sm text-zinc-300 hover:bg-red-950/60 hover:text-red-300"
                           >
                             Delete
                           </button>
@@ -251,7 +248,7 @@ export default function MemoryPage() {
             })}
           </ul>
         ) : (
-          <p className="text-sm text-zinc-500">{emptyLabel}</p>
+          <p className="text-sm text-zinc-400">{emptyLabel}</p>
         )}
       </section>
     );
@@ -262,7 +259,7 @@ export default function MemoryPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl p-4 md:p-8 space-y-6 font-sans">
+    <div className="mx-auto w-full max-w-4xl p-4 md:p-8 space-y-6 font-sans">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold tracking-tight text-white">Memory</h1>
         <button
@@ -290,7 +287,7 @@ export default function MemoryPage() {
         />
       )}
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="space-y-6">
         {renderSection("Facts", "facts", "No facts saved yet.")}
         {renderSection("Preferences", "preferences", "No preferences saved yet.")}
         {renderSection("Topics", "topics", "No topics saved yet.")}

@@ -56,6 +56,34 @@ function renderInline(text: string): React.ReactNode[] {
   return tokens.length > 0 ? tokens : [text];
 }
 
+function tableCells(line: string): string[] {
+  const cells = line.trim().split(/(?<!\\)\|/);
+  if (cells[0] === "") cells.shift();
+  if (cells.at(-1) === "") cells.pop();
+  return cells.map((cell) => cell.trim().replace(/\\\|/g, "|"));
+}
+
+function readTable(lines: string[], start: number) {
+  const divider = lines[start + 1]?.trim();
+  if (!divider?.includes("|") || !lines[start].includes("|") || !/^[\s:|-]+$/.test(divider)) return;
+  const headers = tableCells(lines[start]);
+  const markers = tableCells(divider);
+  if (!headers.length || headers.length !== markers.length || !markers.every((cell) => /^:?-+:?$/.test(cell))) return;
+
+  const rows: string[][] = [];
+  let next = start + 2;
+  while (next < lines.length && lines[next].includes("|")) {
+    const cells = tableCells(lines[next]);
+    if (cells.length !== headers.length) break;
+    rows.push(cells);
+    next++;
+  }
+  const align = markers.map((marker) =>
+    marker.endsWith(":") ? (marker.startsWith(":") ? "text-center" : "text-right") : "text-left"
+  );
+  return { headers, rows, align, next };
+}
+
 export function MarkdownText({ text }: { text: string }) {
   const parts = text.split(/(```[\s\S]*?```)/g);
 
@@ -106,8 +134,41 @@ export function MarkdownText({ text }: { text: string }) {
           listItems = [];
         };
 
-        for (const rawLine of lines) {
-          const line = rawLine.trimEnd();
+        for (let i = 0; i < lines.length; i++) {
+          const table = readTable(lines, i);
+          if (table) {
+            flushPara();
+            flushList();
+            blocks.push(
+              <div key={blocks.length} className="ring-scroll my-3 max-w-full overflow-x-auto rounded-xl border border-zinc-700/80">
+                <table className="w-full border-collapse text-sm leading-5 [overflow-wrap:anywhere]">
+                  <thead className="bg-zinc-800/70 text-zinc-200">
+                    <tr>
+                      {table.headers.map((header, column) => (
+                        <th key={column} scope="col" className={`min-w-24 px-3 py-2.5 font-medium ${table.align[column]}`}>
+                          {renderInline(header)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {table.rows.map((row, index) => (
+                      <tr key={index} className="border-t border-zinc-800">
+                        {row.map((cell, column) => (
+                          <td key={column} className={`px-3 py-2.5 align-top text-zinc-300 ${table.align[column]}`}>
+                            {renderInline(cell)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+            i = table.next - 1;
+            continue;
+          }
+          const line = lines[i].trimEnd();
           const trimmed = line.trim();
           if (!trimmed) {
             flushPara();

@@ -61,10 +61,15 @@ body {
 }
 
 
+.ring-scroll,
 .ring-thread {
+  color-scheme: dark;
   scrollbar-width: thin;
   scrollbar-color: #47504f transparent;
   overscroll-behavior-y: contain;
+}
+
+.ring-thread {
   scrollbar-gutter: stable;
   overflow-wrap: anywhere;
 }
