@@ -69,6 +69,7 @@ def search_user_context(user_id, embedding, limit=5, query=""):
             FROM conversations c
             CROSS JOIN LATERAL regexp_split_to_table(c.transcript, chr(10)) AS line
             WHERE c.user_id = %s AND line LIKE 'You: %%'
+                AND line NOT LIKE 'You: Read %% reference: %%'
                 AND NOT EXISTS (
                     SELECT 1 FROM memory_vectors m WHERE m.user_id = c.user_id
                     AND m.kind = 'chunk' AND m.payload->>'conversation_id' = c.id::text

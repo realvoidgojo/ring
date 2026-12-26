@@ -814,16 +814,23 @@ export function Assistant({
         idx === placeholderIndex ? { who: "Ring", text: data.reply } : l
       );
       dialogue.current.push("You: " + message, "Ring: " + data.reply);
-      if (data.pending) {
-        setProposal(data as Proposal);
-      } else if (data.result !== undefined && data.result !== null && data.action) {
-        const source = data.action === "memory_search" ? "Memory" : "Google";
+      const stepResults = Array.isArray(data.results)
+        ? data.results
+        : data.result !== undefined && data.result !== null && data.action
+          ? [{ action: data.action, result: data.result }]
+          : [];
+      for (const item of stepResults) {
+        if (!item?.action || item.result === undefined || item.result === null) continue;
+        const source = item.action === "memory_search" ? "Memory" : "Google";
         finalLines = [
           ...finalLines,
-          { who: source, result: { action: data.action, data: data.result } },
+          { who: source, result: { action: item.action, data: item.result } },
         ];
-        const ctx = formatToolContext(data.action, data.result);
+        const ctx = formatToolContext(item.action, item.result);
         if (ctx) dialogue.current.push(ctx);
+      }
+      if (data.pending) {
+        setProposal(data as Proposal);
       }
       setLines(finalLines);
       linesRef.current = finalLines;

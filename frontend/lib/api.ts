@@ -324,7 +324,9 @@ export async function streamAssistantTurn(
   pending?: string;
   action?: string;
   args?: Record<string, string>;
+  target?: string;
   result?: any;
+  results?: Array<{ action: string; result: any }>;
 }> {
   const headers = await getAuthHeaders();
   const res = await fetch(`${API}/api/assistant/turn/stream`, {

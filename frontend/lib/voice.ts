@@ -130,6 +130,11 @@ export function formatToolContext(action: string, data: any): string {
     return `Tool [drive_read]: ${data.id ? "id=" + data.id + " " : ""}name="${clean(data?.name, 80)}" text="${clean(data?.text, 2000)}"`;
   }
 
+  if ((action === "draft_create" || action === "drive_create" || action === "calendar_create") && data?.id) {
+    const label = data?.summary ? ` title="${clean(data.summary, 80)}"` : data?.name ? ` name="${clean(data.name, 80)}"` : "";
+    return `Tool [${action}]: id=${data.id}${label}`;
+  }
+
   if (action === "memory_search" && Array.isArray(data)) {
     const items = data.slice(0, 6).map((m: any, i: number) => `${i + 1}. ${clean(m?.text, 180)}`);
     return items.length ? `Tool [memory_search]: ${items.join(" | ")}` : "Tool [memory_search]: empty";
@@ -150,12 +155,12 @@ export function turnHistory(lines: string[], budget = 32000) {
     }
   };
   for (let i = lines.length - 1; i >= 0; i--) {
-    const match = /^Tool \[(mail|draft|calendar|drive|memory)_(list|search|read)\]/.exec(lines[i]);
+    const match = /^Tool \[(mail|draft|calendar|drive|memory)_(list|search|read|create)\]/.exec(lines[i]);
     if (!match) {
       if (i >= lines.length - 2) take(i);
       continue;
     }
-    const group = match[1] + (match[2] === "read" ? "_read" : "");
+    const group = match[1] + (match[2] === "read" || match[2] === "create" ? "_selected" : "");
     if (!seen.has(group)) take(i);
     seen.add(group);
   }

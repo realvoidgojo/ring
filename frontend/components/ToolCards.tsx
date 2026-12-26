@@ -378,28 +378,40 @@ export function ToolResultCard({
     }
 
     if (action === "memory_search" && Array.isArray(data)) {
+      const cleanMemory = (raw: unknown) => {
+        const filtered = String(raw || "")
+          .split(/\r?\n/)
+          .filter((ln) => !ln.startsWith("Tool [") && !/^You: Read .* reference: /.test(ln))
+          .join("\n")
+          .trim();
+        return sanitizeEmailBody(filtered || String(raw || ""));
+      };
       if (data.length === 0) return <p className="text-xs text-zinc-400">No matching memories found.</p>;
       return (
         <div className="divide-y divide-zinc-800">
-          {data.map((m: any, idx: number) => (
-            <div
-              key={idx}
-              className="py-4 space-y-1.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs text-ringaccent font-medium">
-                  <Brain className="h-3.5 w-3.5" />
-                  Memory
+          {data.map((m: any, idx: number) => {
+            const excerpt = cleanMemory(m.text);
+            if (!excerpt) return null;
+            const clipped = excerpt.length > 360 ? `${excerpt.slice(0, 360).trim()}…` : excerpt;
+            return (
+              <div key={idx} className="py-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs text-ringaccent font-medium">
+                    <Brain className="h-3.5 w-3.5" />
+                    Memory
+                  </div>
+                  {typeof m.score === "number" && (
+                    <span className="rounded-full bg-ringaccent/10 px-2 py-0.5 text-xs text-ringaccent">
+                      {Math.round(m.score * 100)}% match
+                    </span>
+                  )}
                 </div>
-                {typeof m.score === "number" && (
-                  <span className="rounded-full bg-ringaccent/10 px-2 py-0.5 text-xs text-ringaccent">
-                    {Math.round(m.score * 100)}% match
-                  </span>
-                )}
+                <p className="text-sm text-zinc-200 whitespace-pre-wrap break-words leading-relaxed">
+                  {renderTextWithShortLinks(clipped)}
+                </p>
               </div>
-              <p className="text-sm text-zinc-200 whitespace-pre-wrap break-words">{m.text}</p>
-            </div>
-          ))}
+            );
+          })}
         </div>
       );
     }

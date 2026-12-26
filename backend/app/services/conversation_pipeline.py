@@ -9,7 +9,22 @@ from app.services.vector_store import upsert_conversation_chunks
 
 
 def index_transcript(user_id, conversation_id, transcript, tags):
-    chunks = chunk_transcript(transcript)
+    # Split around raw Tool [...] dumps so every chunk stays a contiguous substring of transcript.
+    blocks, current = [], []
+    for line in transcript.splitlines():
+        if line.startswith("Tool ["):
+            if current:
+                blocks.append("\n".join(current))
+                current = []
+        else:
+            current.append(line)
+    if current:
+        blocks.append("\n".join(current))
+
+    chunks: list[str] = []
+    for block in blocks:
+        chunks.extend(chunk_transcript(block))
+
     previous = {}
     if len(chunks) > 1:
         rows = DB.query(

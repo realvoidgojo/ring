@@ -101,3 +101,91 @@ async def test_index_only_changed_chunks():
         assert not result["ai_error_type"]
         embed.assert_called_once()
         assert [r["payload"]["chunk_index"] for r in save.call_args.args[1]] == [1]
+
+
+@pytest.mark.asyncio
+async def test_index_excludes_tool_lines_preserving_substrings():
+    from app.services import conversation_pipeline as pipeline
+    transcript = (
+        "You: My bike is CobaltTrail\n"
+        "Ring: Noted.\n"
+        "Tool [mail_list]: 1. id=1a2b https://c.gle/secretlongtoken\n"
+        "You: Thanks!"
+    )
+    with patch.object(pipeline, "embed_text", return_value=[1]), patch.object(DB, "upsert") as save:
+        await pipeline.process_conversation(uuid4(), uuid4(), transcript, ["chat"])
+        rows = save.call_args.args[1]
+        texts = [row["payload"]["text"] for row in rows]
+        assert len(texts) == 2
+        assert all("Tool [" not in t and "c.gle" not in t for t in texts)
+        assert all(t in transcript for t in texts)
+
+
+def test_spoken_at_email_and_draft_create_reference():
+    plan = assistant.Plan(
+        reply="",
+        action="draft_create",
+        args={"to": "test@example.com", "subject": "Test Note", "body": "Hello from Ring"},
+    )
+    assert assistant.validate_plan(plan, ["You: Create draft to test at example.com"]) is None
+    assert assistant.validate_plan(plan, ["You: Create draft to test at example dot com"]) is None
+    assert assistant.validate_plan(plan, ["Ring: test@example.com"]) is not None
+
+    read_plan = assistant.Plan(reply="", action="draft_read", args={"id": "that draft"})
+    assert assistant.validate_plan(read_plan, ['Tool [draft_create]: {"id":"r8813"}', "You: Read that draft"]) is None
+    assert read_plan.args["id"] == "r8813"
+
+
+def test_reminder_followup_with_model_phrasing():
+    plan = assistant.Plan(
+        reply="",
+        action="reminder_create",
+        args={"title": "Water plants", "remind_at": "2099-01-01T09:00:00+00:00"},
+    )
+    history = [
+        "You: Remind me to water the plants",
+        "Ring: When would you like to be reminded to water the plants?",
+        "Tomorrow at 9 AM",
+    ]
+    assert assistant.validate_plan(plan, history) is None
+
+
+@pytest.mark.asyncio
+async def test_multi_step_read_and_summarize(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "groq_api_key", "test")
+    uid = uuid4()
+    replies = [
+        '{"action":"mail_list","args":{},"reply":"Listing..."}',
+        '{"action":"mail_read","args":{"id":"third"},"reply":"Reading..."}',
+        '{"action":"","args":{},"reply":"- First point\\n- Second point"}',
+    ]
+    llm = MagicMock()
+    llm.chat.completions.create = AsyncMock(
+        side_effect=[MagicMock(choices=[MagicMock(message=MagicMock(content=r))]) for r in replies]
+    )
+    mail_items = [
+        {"id": "m1", "payload": {"headers": [{"name": "Subject", "value": "One"}, {"name": "From", "value": "a@b.com"}]}},
+        {"id": "m2", "payload": {"headers": [{"name": "Subject", "value": "Two"}, {"name": "From", "value": "c@d.com"}]}},
+        {"id": "m3", "payload": {"headers": [{"name": "Subject", "value": "Three"}, {"name": "From", "value": "e@f.com"}]}},
+    ]
+
+    def fake_exec(_svc, action, args):
+        if action == "mail_list":
+            return mail_items
+        assert args["id"] == "m3"
+        return {"headers": [{"name": "Subject", "value": "Three"}], "text": "Account shared"}
+
+    with (
+        patch.object(assistant, "_get_client", return_value=llm),
+        patch.object(assistant, "execute", side_effect=fake_exec),
+        patch.object(assistant, "get_user_profile", return_value={"preferences": []}),
+    ):
+        body = assistant.Turn(
+            message="List my recent emails. Read the third email in my list and summarize that email in two bullet points."
+        )
+        res = await assistant.turn(body, uid)
+        assert res["reply"] == "- First point\n- Second point"
+        assert [step["action"] for step in res["results"]] == ["mail_list", "mail_read"]

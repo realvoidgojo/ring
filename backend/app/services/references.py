@@ -19,8 +19,8 @@ def latest(history, family=None):
         kind = action.split("_")[0]
         if family and family != kind:
             continue
-        if action.endswith("_read") and selected is None:
-            match = re.match(r"id=([\w-]+) ", data)
+        if (action.endswith("_read") or action.endswith("_create")) and selected is None:
+            match = re.match(r"id=([\w-]+)(?: |$)", data) or re.search(r'"id"\s*:\s*"([\w-]+)"', data)
             if match:
                 selected = match[1]
                 family = kind
@@ -75,6 +75,8 @@ def quick_read(history):
     clicked = re.fullmatch(r"Read (email|Drive file|draft) reference: [\w-]{1,256}", history[-1])
     if clicked:
         return {"email": "mail_read", "Drive file": "drive_read", "draft": "draft_read"}[clicked[1]]
+    if re.search(r"\b(?:and|then|summarize|summary|bullet|bullets|explain|reply|delete|trash|forward)\b", text):
+        return None
     if re.match(r"^(?:please )?(?:open|read) (?:the )?(?:email|message|file|draft) ", text):
         family = "drive" if "file" in text.split()[:4] else "draft" if "draft" in text.split()[:4] else "mail"
         action = family + "_read"
@@ -92,11 +94,12 @@ def quick_read(history):
 
 
 def target_label(action, key, history):
-    _, items, _ = latest(history, action.split("_")[0])
+    family = action.split("_")[0]
+    _, items, _ = latest(history, family)
     for number, item_id, details in items:
         if item_id == key:
             fields = re.findall(r'(?:subject|from|name|title|start)="([^"]*)"', details)
-            return f"{LABELS[action.split('_')[0]].title()} {number}" + (
+            return f"{LABELS[family].title()} {number}" + (
                 " — " + " · ".join(fields) if fields else ""
             )
-    return None
+    return f"{LABELS[family].title()} ({key[:12]})" if key else None
