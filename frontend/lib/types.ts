@@ -8,8 +8,45 @@ export type DriveCitation = {
   heading: string | null;
 };
 
+export type SuggestedAction = {
+  id: string;
+  label: string;
+  action: string;
+  args?: Record<string, string>;
+  missing_fields?: string[];
+  citations?: DriveCitation[];
+  text?: string;
+};
+
+export type ExecutionReceipt = {
+  action: string;
+  status: "succeeded";
+  title: string;
+  summary: string;
+  provider_id?: string | null;
+  link?: string | null;
+  details?: Record<string, string>;
+  timestamp?: string;
+};
+
+export type CapabilityAction = {
+  action: string;
+  label: string;
+  category: "mail" | "calendar" | "drive" | "personal";
+  prompt: string;
+  available: boolean;
+};
+
+export type AssistantCapabilities = {
+  google_connected: boolean;
+  integrations: { mail: boolean; calendar: boolean; drive: boolean };
+  actions: CapabilityAction[];
+};
+
 export type ConversationMessage = {
   citations?: DriveCitation[];
+  suggested_actions?: SuggestedAction[];
+  receipt?: ExecutionReceipt;
   who: string;
   text?: string;
   result?: { action: string; data: any };

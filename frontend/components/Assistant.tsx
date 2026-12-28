@@ -4,19 +4,24 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Brain, ChevronDown, ChevronUp, Phone, Volume2, VolumeX } from "lucide-react";
 import { RingVoiceButton } from "./RingVoiceButton";
 import {
+  ApiError,
+  cancelAssistantAction,
+  confirmAssistantAction,
   createConversation,
   postAuthenticated,
   reindexConversation,
+  stageAssistantAction,
   streamAssistantTurn,
   updateConversation,
 } from "@/lib/api";
-import type { ChatSources as ChatSourcesData } from "@/lib/types";
+import type { ChatSources as ChatSourcesData, SuggestedAction } from "@/lib/types";
 import { getRealUserId } from "@/lib/user";
 import { type Line, type Proposal } from "./ToolCards";
 import { ChatMessageList } from "./assistant/ChatMessageList";
 import { ChatComposer } from "./assistant/ChatComposer";
 import { ChatSources } from "./assistant/ChatSources";
 import { DriveSourcePicker } from "./assistant/DriveSourcePicker";
+import { useCapabilities } from "./assistant/useCapabilities";
 import { useChatSources } from "./assistant/useChatSources";
 import { useVoiceSession } from "./assistant/useVoiceSession";
 import { turnHistory, formatToolContext } from "@/lib/voice";
@@ -40,6 +45,7 @@ export function Assistant({
   demo = false,
   initialConversationId,
   initialSources,
+  initialProposal,
   initialLines,
   initialDialogue,
   initialSummary,
@@ -52,6 +58,7 @@ export function Assistant({
   demo?: boolean;
   initialConversationId?: string;
   initialSources?: ChatSourcesData;
+  initialProposal?: Proposal;
   initialLines?: Line[];
   initialDialogue?: string[];
   initialSummary?: string;
@@ -63,7 +70,7 @@ export function Assistant({
   const [mode, setMode] = useState<"chat" | "vapi">("chat");
   const [lines, setLines] = useState<Line[]>(initialLines ?? []);
   const [draft, setDraft] = useState("");
-  const [proposal, setProposal] = useState<Proposal>();
+  const [proposal, setProposal] = useState<Proposal | undefined>(initialProposal);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [demoDraft, setDemoDraft] = useState("");
@@ -91,8 +98,9 @@ export function Assistant({
     initialConversationId,
     conversationId,
     initialSources,
-    locked: busy || !!proposal,
+    locked: busy,
   });
+  const capabilities = useCapabilities(demo);
   const getSelection = sources.getSelection;
   const refreshSourcesFromServer = sources.refreshFromServer;
   const sendBlockedReason = sources.sendBlockedReason;
@@ -115,10 +123,10 @@ export function Assistant({
     setLines(initialLines ?? []);
     linesRef.current = initialLines ?? [];
     dialogue.current = initialDialogue ?? [];
-    setProposal(undefined);
+    setProposal(initialProposal);
     setNotice("");
     setMemoryStatus(initialMemory);
-  }, [initialConversationId, initialLines, initialDialogue, initialMemory]);
+  }, [initialConversationId, initialLines, initialDialogue, initialMemory, initialProposal]);
 
   useEffect(() => {
     const list = log.current;
@@ -261,7 +269,15 @@ export function Assistant({
         );
 
         let finalLines = linesRef.current.map((l, idx) =>
-          idx === placeholderIndex ? { who: "Ring", text: data.reply, citations: data.citations } : l
+          idx === placeholderIndex
+            ? {
+                who: "Ring",
+                text: data.reply,
+                citations: data.citations,
+                suggested_actions: data.suggested_actions,
+                receipt: data.receipt,
+              }
+            : l
         );
         if (!replay) dialogue.current.push("You: " + message);
         dialogue.current.push("Ring: " + data.reply);
@@ -277,11 +293,22 @@ export function Assistant({
           const ctx = formatToolContext(item.action, item.result);
           if (ctx) dialogue.current.push(ctx);
         }
-        if (data.pending) setProposal(data as Proposal);
+        if (data.pending || data.action_id) {
+          setProposal({
+            action_id: data.action_id,
+            pending: data.pending,
+            target: data.target,
+            action: data.action || "",
+            args: data.args || {},
+            citations: data.citations,
+          });
+        } else {
+          setProposal(undefined);
+        }
         setLines(finalLines);
         linesRef.current = finalLines;
         void persistThread(finalLines, dialogue.current);
-        voiceRef.current?.speak(data.reply, !!data.pending);
+        voiceRef.current?.speak(data.reply, !!(data.pending || data.action_id));
       } catch (err: any) {
         voiceRef.current?.stopVoice();
         // Roll back the whole optimistic turn so retries cannot duplicate a failed message.
@@ -330,10 +357,43 @@ export function Assistant({
     };
   }, [demo]);
 
-  async function decide(choice: "confirm" | "cancel") {
+  const handleSelectSuggestion = useCallback(async (suggestion: SuggestedAction) => {
+    if (demo || busy || !suggestion.action || suggestion.action === "copy") return;
+    follow.current = true;
+    const nextProposal: Proposal = {
+      action: suggestion.action,
+      args: suggestion.args || {},
+      missing_fields: suggestion.missing_fields,
+      citations: suggestion.citations,
+    };
+    setProposal(nextProposal);
+    await pendingSave.current;
+    if (conversationIdRef.current) {
+      try {
+        const staged = await stageAssistantAction({
+          conversation_id: conversationIdRef.current,
+          action: suggestion.action,
+          args: suggestion.args || {},
+          citations: suggestion.citations,
+        });
+        if (mounted.current) {
+          setProposal((cur) =>
+            cur && cur.action === staged.action
+              ? { ...cur, action_id: staged.action_id }
+              : cur
+          );
+        }
+      } catch {
+        /* Proposal remains editable locally and will retry staging on confirm. */
+      }
+    }
+  }, [busy, demo]);
+
+  async function decide(choice: "confirm" | "cancel", editedArgs?: Record<string, string>) {
     if (!proposal) return;
     follow.current = true;
     const executedAction = proposal.action;
+    const currentArgs = editedArgs || proposal.args;
     voice.stopVoice();
     setBusy(true);
     setNotice("");
@@ -341,7 +401,7 @@ export function Assistant({
       if (demo) {
         if (choice === "confirm") {
           setDemoDraft(
-            `To: ${proposal.args.to}\nSubject: ${proposal.args.subject}\n\n${proposal.args.body}`
+            `To: ${currentArgs.to}\nSubject: ${currentArgs.subject}\n\n${currentArgs.body}`
           );
         }
         dialogue.current = [];
@@ -352,23 +412,57 @@ export function Assistant({
         const nextLines = [...linesRef.current, replyLine];
         setLines(nextLines);
         linesRef.current = nextLines;
+        setProposal(undefined);
         return;
       }
 
-      const data = await postAuthenticated(`/api/assistant/${proposal.pending}/${choice}`, {});
-      if (choice === "confirm") {
-        window.dispatchEvent(new CustomEvent("ring:action-completed", { detail: { action: executedAction } }));
+      if (choice === "cancel") {
+        if (proposal.action_id) {
+          await cancelAssistantAction(proposal.action_id);
+        } else if (proposal.pending) {
+          await postAuthenticated(`/api/assistant/${proposal.pending}/cancel`, {});
+        }
+        const cancelLine: Line = { who: "Ring", text: "No problem — cancelled." };
+        dialogue.current.push("Ring: No problem — cancelled.");
+        const nextLines = [...linesRef.current, cancelLine];
+        setLines(nextLines);
+        linesRef.current = nextLines;
+        setProposal(undefined);
+        void persistThread(nextLines, dialogue.current);
+        return;
       }
+
+      let data: any;
+      if (proposal.action_id) {
+        data = await confirmAssistantAction(proposal.action_id, currentArgs);
+      } else if (proposal.pending) {
+        data = await postAuthenticated(`/api/assistant/${proposal.pending}/confirm`, {
+          args: currentArgs,
+        });
+      } else if (conversationIdRef.current) {
+        const staged = await stageAssistantAction({
+          conversation_id: conversationIdRef.current,
+          action: proposal.action,
+          args: currentArgs,
+          citations: proposal.citations,
+        });
+        data = await confirmAssistantAction(staged.action_id, currentArgs);
+      } else {
+        throw new Error("Save the conversation before confirming this action.");
+      }
+
+      window.dispatchEvent(new CustomEvent("ring:action-completed", { detail: { action: executedAction } }));
       const saved: Record<string, string> = {
         task_create: "Done — added to your tasks.",
         reminder_create: "Done — your reminder is set.",
         memory_save: "Done — saved that to your memory.",
       };
-      const statusText =
-        choice === "cancel" ? "No problem — cancelled." : data.reply || saved[executedAction] || "Done.";
-      const additions: Line[] = [{ who: "Ring", text: statusText }];
+      const statusText = data.reply || saved[executedAction] || "Done.";
+      const additions: Line[] = data.receipt
+        ? [{ who: "Ring", receipt: data.receipt, citations: proposal.citations }]
+        : [{ who: "Ring", text: statusText, citations: proposal.citations }];
       dialogue.current.push("Ring: " + statusText);
-      if (!saved[executedAction] && data.result !== undefined && data.result !== null) {
+      if (!data.receipt && !saved[executedAction] && data.result !== undefined && data.result !== null) {
         const source = executedAction === "memory_search" ? "Memory" : "Google";
         additions.push({ who: source, result: { action: executedAction, data: data.result } });
         const ctx = formatToolContext(executedAction, data.result);
@@ -377,12 +471,30 @@ export function Assistant({
       const nextLines = [...linesRef.current, ...additions];
       setLines(nextLines);
       linesRef.current = nextLines;
+      setProposal(undefined);
       void persistThread(nextLines, dialogue.current);
     } catch (err: any) {
-      setNotice(err?.message || "Could not confirm action. Check Apps before retrying.");
+      const msg =
+        err instanceof ApiError && err.detail
+          ? err.detail
+          : err?.message && !String(err.message).startsWith("API Error")
+            ? err.message
+            : "Could not complete action. Check Apps before retrying.";
+      const disconnected =
+        (err instanceof ApiError && (err.status === 400 || err.status === 409)) ||
+        /connect|apps|denied/i.test(msg);
+      setProposal((cur) =>
+        cur
+          ? {
+              ...cur,
+              args: currentArgs,
+              error: msg,
+              disconnected_integration: disconnected,
+            }
+          : undefined
+      );
     } finally {
       setBusy(false);
-      setProposal(undefined);
     }
   }
 
@@ -553,7 +665,8 @@ export function Assistant({
             bottomRef={bottom}
             followRef={follow}
             onSend={(text, label) => void send(text, label)}
-            onDecide={(choice) => void decide(choice)}
+            onDecide={(choice, editedArgs) => void decide(choice, editedArgs)}
+            onSelectSuggestion={(s) => void handleSelectSuggestion(s)}
           />
           <ChatComposer
             demo={demo}
@@ -571,13 +684,15 @@ export function Assistant({
             draft={draft}
             textareaRef={textareaRef}
             sourcesBlocked={!!sources.sendBlockedReason}
+            hasSources={sources.documents.length > 0 && sources.enabled}
+            capabilities={capabilities.actions}
             onOpenSourcePicker={() => setPickerOpen(true)}
             sourcesSlot={
               !demo ? (
                 <ChatSources
                   documents={sources.documents}
                   enabled={sources.enabled}
-                  locked={busy || !!proposal}
+                  locked={busy}
                   syncError={sources.syncError}
                   sendBlockedReason={sources.sendBlockedReason}
                   onToggleEnabled={() => sources.toggleEnabled()}

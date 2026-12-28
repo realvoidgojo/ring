@@ -7,6 +7,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import get_current_user_id
+from app.services.assistant.action_state import get_active_action
 from app.services.drive_sources import read_sources, save_sources
 from app.schemas.conversations import (
     ConversationCreate,
@@ -123,10 +124,12 @@ def get_conversation(conversation_id: uuid.UUID, user_id: uuid.UUID = Depends(ge
     tasks_res = DB.select("tasks", filters={"user_id": str(user_id), "source_conversation_id": str(conversation_id)})
     reminders_res = DB.select("reminders", filters={"user_id": str(user_id), "source_conversation_id": str(conversation_id)})
     memory_nodes = get_memory_nodes_by_conversation(user_id, str(conversation_id))
+    active_action = get_active_action(user_id, conversation_id)
 
     return ConversationDetail(
         conversation=ConversationResponse.model_validate(conversation),
         sources=read_sources(user_id, conversation_id),
+        active_action=active_action,
         extracted_tasks=[{"id": str(t["id"]), "title": t["title"], "status": t["status"], "due_date": t.get("due_date")} for t in tasks_res.data],
         extracted_reminders=[
             {"id": str(r["id"]), "title": r["title"], "status": r["status"], "remind_at": r["remind_at"]} for r in reminders_res.data

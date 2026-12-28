@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Brain, Calendar as CalendarIcon, ExternalLink, FileText, Mail } from "lucide-react";
+import type { DriveCitation, ExecutionReceipt, SuggestedAction } from "@/lib/types";
+import { ActionReviewCard, type EditableProposal } from "./assistant/ActionReviewCard";
 
 function sanitizeEmailBody(raw: string): string {
   return (raw || "")
@@ -172,17 +174,16 @@ function decodeSnippet(text: string) {
   });
 }
 
-export type Proposal = { target?: string; pending: string; action: string; args: Record<string, string> };
+export type Proposal = EditableProposal;
 export type ToolResultPayload = { action: string; data: any };
-export type Line = { who: string; text?: string; result?: ToolResultPayload; citations?: import("@/lib/types").DriveCitation[] };
-
-const DESTRUCTIVE_ACTIONS = new Set([
-  "mail_send",
-  "mail_trash",
-  "draft_delete",
-  "drive_trash",
-  "calendar_delete",
-]);
+export type Line = {
+  who: string;
+  text?: string;
+  result?: ToolResultPayload;
+  citations?: DriveCitation[];
+  suggested_actions?: SuggestedAction[];
+  receipt?: ExecutionReceipt;
+};
 
 function headerVal(headers: Array<{ name: string; value: string }> | undefined, key: string): string {
   return headers?.find((h) => h.name.toLowerCase() === key.toLowerCase())?.value || "";
@@ -497,46 +498,21 @@ export function ToolResultCard({
   return <div className="w-full min-w-0 [overflow-wrap:anywhere]">{renderBody()}</div>;
 }
 
-export function ActionReview({proposal, busy, decide}: {
-  proposal: Proposal; busy: boolean; decide: (choice: "confirm" | "cancel") => void;
+export function ActionReview({
+  proposal,
+  busy,
+  decide,
+}: {
+  proposal: Proposal;
+  busy: boolean;
+  decide: (choice: "confirm" | "cancel", editedArgs?: Record<string, string>) => void;
 }) {
   return (
-            <div className="rounded-xl border border-ringaccent/40 bg-zinc-950/90 p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold capitalize text-white">
-                  Review {proposal.action.replaceAll("_", " ")}
-                </h2>
-
-              </div>
-              <div className="grid gap-2.5 text-sm">
-                {Object.entries(proposal.args).map(([key, value]) => (
-                  <div key={key} className="rounded-lg bg-zinc-900/80 px-3 py-2 break-words whitespace-pre-wrap">
-                    <span className="block text-xs capitalize text-zinc-400">{key === "id" && proposal.target ? "Selected item" : key}</span>
-                    <span className="text-zinc-100">{key === "id" && proposal.target ? proposal.target : value}</span>
-                  </div>
-                ))}
-              </div>
-              {DESTRUCTIVE_ACTIONS.has(proposal.action) && (
-                <p className="text-xs text-amber-300">
-                  Check the target before confirming.
-                </p>
-              )}
-              <div className="flex items-center gap-2 pt-1">
-                <button
-                  disabled={busy}
-                  onClick={() => decide("confirm")}
-                  className="rounded-lg bg-ringaccent px-4 py-2 text-sm font-semibold text-black hover:opacity-90 disabled:opacity-50"
-                >
-                  {busy ? "Working…" : "Confirm"}
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={() => decide("cancel")}
-                  className="rounded-lg border border-zinc-700 px-4 py-2 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
+    <ActionReviewCard
+      proposal={proposal}
+      busy={busy}
+      onConfirm={(editedArgs) => decide("confirm", editedArgs)}
+      onCancel={() => decide("cancel")}
+    />
   );
 }

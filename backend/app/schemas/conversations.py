@@ -50,6 +50,7 @@ class ConversationResponse(ORMModel):
 
 class ConversationDetail(BaseModel):
     sources: ChatSources | None = None
+    active_action: dict[str, Any] | None = None
     conversation: ConversationResponse
     extracted_tasks: list[dict]
     extracted_reminders: list[dict]

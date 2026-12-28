@@ -1,4 +1,4 @@
-import type { ChatSources, Conversation, DriveCitation, DriveDocument, DriveSearchFile, Reminder, SourceSelection, Task } from "@/lib/types";
+import type { AssistantCapabilities, ChatSources, Conversation, DriveCitation, DriveDocument, DriveSearchFile, ExecutionReceipt, Reminder, SourceSelection, SuggestedAction, Task } from "@/lib/types";
 import { getRealUserId } from "./user";
 import { clearSession } from "./auth";
 
@@ -410,11 +410,14 @@ export async function streamAssistantTurn(
 ): Promise<{
   reply: string;
   pending?: string;
+  action_id?: string;
   action?: string;
   args?: Record<string, string>;
   target?: string;
   result?: any;
   citations?: DriveCitation[];
+  suggested_actions?: SuggestedAction[];
+  receipt?: ExecutionReceipt;
   results?: Array<{ action: string; result: any }>;
 }> {
   const headers = await getAuthHeaders();
@@ -507,6 +510,55 @@ export async function updateProfile(displayName: string) {
 
 export async function getVoiceTools(): Promise<Record<string, string[]>> {
   return apiFetch("/api/assistant/tools", { headers: await getAuthHeaders(), cache: "no-store" });
+}
+
+export async function getAssistantCapabilities(): Promise<AssistantCapabilities> {
+  return apiFetch("/api/assistant/capabilities", { headers: await getAuthHeaders(), cache: "no-store" });
+}
+
+export async function stageAssistantAction(payload: {
+  conversation_id: string;
+  action: string;
+  args: Record<string, string>;
+  citations?: DriveCitation[];
+}): Promise<{
+  action_id: string;
+  action: string;
+  status: string;
+  args: Record<string, string>;
+  missing_fields: string[];
+  citations: DriveCitation[];
+}> {
+  return apiFetch("/api/assistant/actions", {
+    method: "POST",
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function confirmAssistantAction(
+  actionId: string,
+  args?: Record<string, string>
+): Promise<{
+  action_id: string;
+  action: string;
+  result: any;
+  receipt: ExecutionReceipt;
+  reply: string;
+  citations?: DriveCitation[];
+}> {
+  return apiFetch(`/api/assistant/actions/${encodeURIComponent(actionId)}/confirm`, {
+    method: "POST",
+    headers: await getAuthHeaders(),
+    body: JSON.stringify(args ? { args } : {}),
+  });
+}
+
+export async function cancelAssistantAction(actionId: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/assistant/actions/${encodeURIComponent(actionId)}/cancel`, {
+    method: "POST",
+    headers: await getAuthHeaders(),
+  });
 }
 
 export type WorkflowStepView = {

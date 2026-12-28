@@ -105,10 +105,26 @@ export default function ConversationThreadPage() {
     })
     .filter(Boolean);
 
+  const activeAction = data.active_action;
+  const restoredProposal =
+    activeAction &&
+    (activeAction.status === "awaiting_confirmation" || activeAction.status === "failed")
+      ? {
+          action_id: activeAction.id,
+          action: activeAction.action,
+          args: activeAction.args || {},
+          missing_fields: activeAction.missing_fields || [],
+          citations: activeAction.citations || [],
+          target: activeAction.target || undefined,
+          error: activeAction.error || undefined,
+        }
+      : undefined;
+
   return (
     <Assistant
       initialConversationId={conv.id}
       initialSources={data.sources}
+      initialProposal={restoredProposal}
       initialLines={savedMessages}
       initialDialogue={dialogueHistory}
       initialSummary={conv.summary || "Chat"}

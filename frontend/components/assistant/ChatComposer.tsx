@@ -1,7 +1,9 @@
 "use client";
 
-import { ReactNode, RefObject } from "react";
-import { ArrowUp, AudioLines, Check, Mic, Plus, Square, X } from "lucide-react";
+import { ReactNode, RefObject, useState } from "react";
+import { ArrowUp, AudioLines, Check, Mic, Plus, Slash, Square, X } from "lucide-react";
+import type { CapabilityAction } from "@/lib/types";
+import { ActionPalette } from "./ActionPalette";
 
 type ChatComposerProps = {
   demo?: boolean;
@@ -19,6 +21,8 @@ type ChatComposerProps = {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   sourcesSlot?: ReactNode;
   sourcesBlocked?: boolean;
+  hasSources?: boolean;
+  capabilities?: CapabilityAction[];
   onOpenSourcePicker?: () => void;
   onDraftChange: (value: string) => void;
   onSend: (text: string) => void;
@@ -46,6 +50,8 @@ export function ChatComposer({
   textareaRef,
   sourcesSlot,
   sourcesBlocked = false,
+  hasSources = false,
+  capabilities = [],
   onOpenSourcePicker,
   onDraftChange,
   onSend,
@@ -56,7 +62,11 @@ export function ChatComposer({
   onStopVoice,
   onFinishWhisperVoiceTurn,
 }: ChatComposerProps) {
+  const [paletteDismissed, setPaletteDismissed] = useState(false);
+  const [paletteManualOpen, setPaletteManualOpen] = useState(false);
   const multiline = draft.includes("\n");
+  const slashTyped = !demo && draft.startsWith("/") && !draft.includes("\n");
+  const showPalette = !demo && ((slashTyped && !paletteDismissed) || paletteManualOpen);
   const sendDisabled =
     busy ||
     sourcesBlocked ||
@@ -116,11 +126,12 @@ export function ChatComposer({
         </div>
       )}
 
-      {!hasProposal && (
+      {(!demo || !hasProposal) && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
             if (sourcesBlocked) return;
+            setPaletteManualOpen(false);
             if (dictating === "listening") {
               onFinishDictation(true);
             } else {
@@ -130,6 +141,24 @@ export function ChatComposer({
           className="rounded-2xl border border-zinc-700/80 bg-zinc-900/95 px-3 py-2 focus-within:border-zinc-500 transition-colors duration-150"
         >
           {!demo && sourcesSlot}
+
+          {showPalette && (
+            <ActionPalette
+              actions={capabilities}
+              hasSources={hasSources}
+              filterText={slashTyped ? draft : ""}
+              onSelect={(prompt) => {
+                onDraftChange(prompt);
+                setPaletteManualOpen(false);
+                setPaletteDismissed(false);
+                textareaRef.current?.focus();
+              }}
+              onClose={() => {
+                setPaletteManualOpen(false);
+                setPaletteDismissed(true);
+              }}
+            />
+          )}
 
           {dictating !== "idle" && (
             <div className="flex items-center justify-between gap-2 pb-2 mb-1 border-b border-zinc-800 text-xs">
@@ -173,11 +202,21 @@ export function ChatComposer({
               maxLength={4000}
               disabled={busy || !!voicePhase || dictating === "finishing"}
               value={draft}
-              onChange={(e) => onDraftChange(e.target.value)}
+              onChange={(e) => {
+                setPaletteDismissed(false);
+                onDraftChange(e.target.value);
+              }}
               onKeyDown={(e) => {
+                if (e.key === "Escape" && showPalette) {
+                  e.preventDefault();
+                  setPaletteManualOpen(false);
+                  setPaletteDismissed(true);
+                  return;
+                }
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   if (sourcesBlocked || busy) return;
+                  setPaletteManualOpen(false);
                   if (dictating === "listening") {
                     onFinishDictation(true);
                   } else if (draft.trim()) {
@@ -186,21 +225,44 @@ export function ChatComposer({
                 }
               }}
               aria-label="Message"
-              placeholder={dictating === "listening" ? "Speak now…" : "Ask anything"}
+              placeholder={
+                dictating === "listening"
+                  ? "Speak now…"
+                  : demo
+                    ? "Ask anything"
+                    : hasProposal
+                      ? "Refine the draft above, or ask anything…"
+                      : "Ask anything, or / for actions"
+              }
               className={`ring-scroll min-w-0 max-h-40 resize-none overflow-y-auto bg-transparent py-2 pl-1 pr-2 text-sm leading-relaxed text-white placeholder:text-zinc-500 focus:outline-none disabled:opacity-60 ${demo && !multiline ? "flex-1" : "w-full"}`}
             />
 
             <div className={demo ? "flex items-center gap-1 shrink-0 self-end pb-0.5" : "flex items-center justify-between gap-2 pt-0.5"}>
               {!demo && (
-                <button
-                  type="button"
-                  disabled={busy || !!voicePhase || dictating !== "idle"}
-                  onClick={onOpenSourcePicker}
-                  className="-ml-1 inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800 hover:text-white transition-colors duration-150 disabled:opacity-50"
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  Add sources
-                </button>
+                <div className="flex items-center gap-1 min-w-0">
+                  <button
+                    type="button"
+                    disabled={busy || !!voicePhase || dictating !== "idle"}
+                    onClick={onOpenSourcePicker}
+                    className="-ml-1 inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800 hover:text-white transition-colors duration-150 disabled:opacity-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Add sources
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || !!voicePhase || dictating !== "idle"}
+                    onClick={() => {
+                      setPaletteManualOpen((v) => !v);
+                      setPaletteDismissed(false);
+                    }}
+                    aria-expanded={showPalette}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors duration-150 disabled:opacity-50"
+                  >
+                    <Slash className="h-3 w-3" aria-hidden="true" />
+                    Actions
+                  </button>
+                </div>
               )}
 
               <div className="flex items-center gap-1 shrink-0">

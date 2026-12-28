@@ -1,9 +1,12 @@
 "use client";
 
 import { RefObject } from "react";
+import type { SuggestedAction } from "@/lib/types";
 import { ActionReview, ToolResultCard, type Line, type Proposal } from "../ToolCards";
 import { MarkdownText } from "../MarkdownText";
+import { ExecutionReceiptCard } from "./ExecutionReceiptCard";
 import { SourceCitationsList } from "./SourceCitation";
+import { SuggestedActions } from "./SuggestedActions";
 
 const QUICK_PROMPTS = [
   "Check recent emails",
@@ -23,7 +26,8 @@ type ChatMessageListProps = {
   bottomRef: RefObject<HTMLDivElement | null>;
   followRef: RefObject<boolean>;
   onSend: (text: string, label?: string) => void;
-  onDecide: (choice: "confirm" | "cancel") => void;
+  onDecide: (choice: "confirm" | "cancel", editedArgs?: Record<string, string>) => void;
+  onSelectSuggestion?: (suggestion: SuggestedAction) => void;
 };
 
 export function ChatMessageList({
@@ -38,6 +42,7 @@ export function ChatMessageList({
   followRef,
   onSend,
   onDecide,
+  onSelectSuggestion,
 }: ChatMessageListProps) {
   return (
     <div
@@ -89,8 +94,10 @@ export function ChatMessageList({
                 );
               }
               return (
-                <div key={i} className="flex flex-col items-start space-y-1.5">
-                  {line.result ? (
+                <div key={i} className="flex flex-col items-start space-y-2">
+                  {line.receipt ? (
+                    <ExecutionReceiptCard receipt={line.receipt} citations={line.citations} />
+                  ) : line.result ? (
                     <ToolResultCard
                       action={line.result.action}
                       data={line.result.data}
@@ -103,6 +110,13 @@ export function ChatMessageList({
                         <>
                           <MarkdownText text={line.text} citations={line.citations} />
                           <SourceCitationsList citations={line.citations} />
+                          {!demo && onSelectSuggestion && (
+                            <SuggestedActions
+                              suggestions={line.suggested_actions}
+                              disabled={busy || !!proposal || !!voicePhase}
+                              onSelect={onSelectSuggestion}
+                            />
+                          )}
                         </>
                       ) : (
                         <span className="text-sm text-zinc-400">{busy ? "…" : ""}</span>

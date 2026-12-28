@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.services import drive_sources
+from app.services.assistant.planning import PERSONAL
 from app.services.db import DatabaseService as DB
 from app.services.drive_indexing import token_count
 from app.services.embeddings import embed_text
@@ -81,14 +82,67 @@ def source_query(message, history):
 
 
 def requested_action(message):
-    # Only the current user message can enable a Gmail proposal. A request to
-    # write an email is an in-chat rewrite unless the user asks for a Gmail action.
-    text = re.sub(r"^(?:(?:can|could|would) you |please )+", "", message.strip(), flags=re.I)
-    if re.match(r"(?:save|create|make)\b.{0,90}\b(?:gmail draft|draft in gmail)\b", text, re.I):
-        return "draft_create"
-    if re.match(r"(?:send (?:an? |the |this )?(?:email|mail)\b|send (?:this|it) (?:to|by email)\b|email (?:this|it|the summary) to\b)", text, re.I):
-        return "mail_send"
+    # Only explicit user requests can enable a Gmail proposal. A request to
+    # write/compose an email is an in-chat draft unless the user asks to send or save in Gmail.
+    raw = (message or "").strip()
+    if not raw:
+        return None
+    if re.search(r"\b(?:do not|don't|never|avoid|without)\b.{0,24}\b(?:send|email|draft)\b", raw, re.I):
+        return None
+    if re.match(r"^(?:explain|describe|what|why|how)\b", raw, re.I):
+        return None
+    for line in raw.splitlines():
+        text = re.sub(r"^(?:(?:can|could|would|will) you |please )+", "", line.strip(), flags=re.I)
+        if not text:
+            continue
+        if re.match(r"(?:save|create|make)\b.{0,90}\b(?:gmail draft|draft in gmail)\b", text, re.I):
+            return "draft_create"
+        if re.match(
+            r"(?:send (?:an? |the |this )?(?:email|mail)\b|send (?:this|it) (?:to|by email)\b|email (?:this|it|the summary) to\b)",
+            text,
+            re.I,
+        ):
+            return "mail_send"
     return None
+
+
+def requested_tools_for_message(message: str, capabilities: dict | None = None) -> tuple[str, ...]:
+    """Resolve explicit tool capabilities compatible with source-grounded turns."""
+    gmail_action = requested_action(message)
+    if gmail_action:
+        return (gmail_action,)
+
+    raw = (message or "").strip()
+    if not raw:
+        return ()
+    integrations = (capabilities or {}).get("integrations", {})
+
+    if integrations.get("calendar", True):
+        if re.search(
+            r"\b(?:schedule|create|add|book|set up)\b.{0,60}\b(?:calendar event|meeting|event on (?:my )?calendar|appointment)\b",
+            raw,
+            re.I,
+        ):
+            return ("calendar_create",)
+        if re.search(r"\b(?:what(?:'s| is) on|check|show|list)\b.{0,30}\b(?:my )?calendar\b", raw, re.I):
+            return ("calendar_list",)
+
+    if integrations.get("mail", True) and re.search(
+        r"\b(?:check|show|list|search)\b.{0,30}\b(?:my )?(?:emails?|inbox|gmail)\b", raw, re.I
+    ):
+        return ("mail_list", "mail_search")
+
+    if integrations.get("drive", True) and re.search(
+        r"\b(?:create|save|make)\b.{0,60}\b(?:google doc|file in drive|drive file)\b", raw, re.I
+    ):
+        return ("drive_create",)
+
+    prefix = r"^(?:hey ring[, ]+|ring[, ]+)?(?:(?:can|could|would|will) you )?(?:please )?"
+    for action_name, pattern in PERSONAL.items():
+        if re.match(prefix + pattern, raw, re.I):
+            return (action_name,)
+
+    return ()
 
 
 def _clean(text, valid):
@@ -171,6 +225,7 @@ class Evidence:
     messages: list[dict]
     action: str | None
     whole: bool
+    tools: tuple[str, ...] = ()
 
     def clean(self, text):
         return _clean(text, self.docs)
@@ -228,7 +283,7 @@ def _retrieve(owner, chat, rows, query, whole):
     return {str(i): doc for i, doc in enumerate(passages, 1)}
 
 
-async def build_evidence(owner, body, adapter):
+async def build_evidence(owner, body, adapter, capabilities: dict | None = None):
     if not body.conversation_id:
         return None
     try:
@@ -247,8 +302,16 @@ async def build_evidence(owner, body, adapter):
         if whole and await run_in_threadpool(token_count, json.dumps(passages, ensure_ascii=False)) > MAX_CONTEXT:
             passages, docs = await _reduce_sections(docs, adapter, owner, body.conversation_id, selected)
             await run_in_threadpool(drive_sources.require_current_selection, owner, body.conversation_id, selected)
-        return Evidence(selected, docs, _messages(body.message, passages, history),
-                        requested_action(body.message), whole)
+        tools = requested_tools_for_message(body.message, capabilities)
+        primary_action = tools[0] if len(tools) == 1 else requested_action(body.message)
+        return Evidence(
+            selected,
+            docs,
+            _messages(body.message, passages, history),
+            primary_action,
+            whole,
+            tools=tools,
+        )
     except HTTPException:
         raise
     except Exception:
