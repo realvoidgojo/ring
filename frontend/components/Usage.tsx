@@ -52,7 +52,7 @@ function useUsage(full: boolean) {
       document.removeEventListener("visibilitychange", load);
     };
   }, [full]);
-  const today = data?.daily.filter(r => r.day === dayOf(new Date(now))) || [];
+  const today = data?.daily?.filter(r => r.day === dayOf(new Date(now))) || [];
   const chat = sum(today.filter(r => r.category === "chat"));
   const used = chat.input + chat.output;
   const target = data?.daily_target;
@@ -91,7 +91,7 @@ export function UsagePage() {
   const { data, failed, today, chat, windows, notice, used, target } = useUsage(true);
   if (!data) return <p role="status" className="p-8 text-zinc-400">{failed ? "Usage unavailable. Retrying shortly." : "Loading usage…"}</p>;
   const groups = new Map<string, Row[]>();
-  for (const row of data.daily.filter(r => r.category === "chat")) {
+  for (const row of (data.daily ?? []).filter(r => r.category === "chat")) {
     const key = period(row.day, range);
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
@@ -129,28 +129,31 @@ export function UsagePage() {
         <div className="flex gap-3">{["Daily","Weekly","Monthly"].map(v=><button key={v} aria-pressed={range===v} onClick={()=>setRange(v)} className={v===range?"text-teal-300 underline underline-offset-4":"text-zinc-400 hover:text-white"}>{v}</button>)}</div>
       </div>
       <p className="mb-3 text-xs text-zinc-400">Last 366 days · {number(all.input)} input · {number(all.output)} output · {number(all.requests)} requests</p>
-      <div className="max-h-80 overflow-y-auto sm:hidden">
-        {history.map(r => <div key={r.key} className="border-t border-zinc-800 py-3">
-          <div className="flex justify-between"><span>{range === "Weekly" ? "Week of " : ""}{r.key}</span><span>{usd(r.cost)}</span></div>
-          <div className="mt-1 flex justify-between text-xs text-zinc-400"><span>{number(r.input)} in · {number(r.output)} out</span><span>{r.requests} requests</span></div>
-          <div className="mt-2 h-1 bg-teal-400" style={{width:100*(r.input+r.output)/peak+"%"}}/>
-        </div>)}
-      </div>
-      {!history.length ? <p className="text-zinc-400">Your first chat request will appear here.</p> :
-        <div className="hidden max-h-80 overflow-auto sm:block"><table className="w-full min-w-[490px] text-right">
-          <thead className="sticky top-0 bg-[#141416] text-xs text-zinc-400"><tr>{[range==="Weekly"?"Week of":"Period","Input","Output","Requests","Est. cost"].map(h=><th key={h} className="py-2 font-normal first:text-left">{h}</th>)}</tr></thead>
+      {!history.length ? <p className="text-zinc-400">Your first chat request will appear here.</p> : <>
+        <div className="ring-scroll max-h-72 divide-y divide-zinc-800 overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-900/50 px-4 sm:hidden">
+          {history.map(r => <div key={r.key} className="py-3">
+            <div className="flex justify-between"><span>{range === "Weekly" ? "Week of " : ""}{r.key}</span><span>{usd(r.cost)}</span></div>
+            <div className="mt-1 flex justify-between text-xs text-zinc-400"><span>{number(r.input)} in · {number(r.output)} out</span><span>{r.requests} requests</span></div>
+            <div className="mt-2 h-1 bg-teal-400" style={{width:100*(r.input+r.output)/peak+"%"}}/>
+          </div>)}
+        </div>
+        <div className="ring-scroll hidden max-h-80 overflow-auto rounded-xl border border-zinc-800 bg-zinc-900/50 px-4 sm:block"><table className="w-full min-w-[490px] text-right">
+          <thead className="sticky top-0 z-10 bg-[#161618] text-xs text-zinc-400"><tr>{[range==="Weekly"?"Week of":"Period","Input","Output","Requests","Est. cost"].map(h=><th key={h} className="py-2.5 font-normal first:text-left">{h}</th>)}</tr></thead>
           <tbody>{history.map(r=><tr key={r.key} className="border-t border-zinc-800">
             <td className="py-3 text-left">{r.key}<div className="mt-1 h-1 bg-teal-400" style={{width:100*(r.input+r.output)/peak+"%"}}/></td>
             <td>{number(r.input)}</td><td>{number(r.output)}</td><td>{r.requests}</td><td>{usd(r.cost)}</td>
           </tr>)}</tbody>
-        </table></div>}
+        </table></div>
+      </>}
     </section>
-    {!!data.recent.length && <section className="border-t border-zinc-800 pt-5">
+    {!!data.recent?.length && <section className="border-t border-zinc-800 pt-5">
       <h2 className="mb-3 text-base font-semibold">Recent chat requests</h2>
-      {data.recent.map(r=><div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 py-3" key={r.request_id}>
-        <div><time>{new Date(r.time).toLocaleString()}</time><p className="text-xs text-zinc-400">{r.models} {r.status >= 400 && "· Provider returned "+r.status}</p></div>
-        <span className="text-zinc-300">{r.input??"—"} in · {r.output??"—"} out</span><span>{usd(r.cost)}</span>
-      </div>)}
+      <div className="ring-scroll max-h-80 divide-y divide-zinc-800 overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-900/50 px-4">
+        {data.recent.map(r=><div className="flex flex-wrap items-center justify-between gap-2 py-3" key={r.request_id}>
+          <div><time>{new Date(r.time).toLocaleString()}</time><p className="text-xs text-zinc-400">{r.models} {r.status >= 400 && "· Provider returned "+r.status}</p></div>
+          <span className="text-zinc-300">{r.input??"—"} in · {r.output??"—"} out</span><span>{usd(r.cost)}</span>
+        </div>)}
+      </div>
     </section>}
     <section className="border-t border-zinc-800 pt-5">
       <h2 className="mb-3 text-base font-semibold">Other activity today</h2>

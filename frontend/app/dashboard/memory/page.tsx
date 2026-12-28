@@ -174,7 +174,7 @@ export default function MemoryPage() {
           <span className="text-xs text-zinc-400">{entries.length}</span>
         </div>
         {entries.length > 0 ? (
-          <ul className="divide-y divide-zinc-800 border-y border-zinc-800 text-sm text-zinc-300">
+          <ul className="ring-scroll max-h-72 divide-y divide-zinc-800 overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-900/50 px-4 text-sm text-zinc-300">
             {entries.map((item) => {
               const rowKey = `${category}:${item.id}`;
               const isEditing = editingKey === rowKey;
