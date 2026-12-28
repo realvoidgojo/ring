@@ -10,7 +10,7 @@ function renderInline(
   citationMap?: Map<number, DriveCitation>
 ): React.ReactNode[] {
   const tokens: React.ReactNode[] = [];
-  const regex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\[(\d+)\](?!\())/g;
+  const regex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\[(\d+)\](?!\()|【(\d+)(?:†[^】]*)?】)/g;
   let last = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -50,12 +50,13 @@ function renderInline(
           {match[2]}
         </a>
       );
-    } else if (match[4]) {
-      const citation = citationMap?.get(Number(match[4]));
+    } else if (match[4] || match[5]) {
+      const id = Number(match[4] || match[5]);
+      const citation = citationMap?.get(id);
       if (citation) {
         tokens.push(<SourceCitation key={key++} citation={citation} />);
       } else {
-        tokens.push(raw);
+        tokens.push(match[5] ? `[${id}]` : raw);
       }
     } else {
       tokens.push(raw);

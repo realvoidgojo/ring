@@ -39,6 +39,7 @@ def test_followups_exclude_tool_results_and_generated_addresses():
 
 def test_unknown_markers_and_provider_urls_are_removed():
     assert _clean("Real [1](https://example.org) [99]\nFake [99]", {"1"}).strip() == "Real [1]"
+    assert _clean("Model schematic 【1†L1-L3】【2†L1-L9】【99†L1-L2】.", {"1", "2"}) == "Model schematic [1][2]."
 
 
 def test_short_standalone_queries_and_uncited_answers():

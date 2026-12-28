@@ -156,6 +156,8 @@ def requested_tools_for_message(message: str, capabilities: dict | None = None) 
 
 
 def _clean(text, valid):
+    text = re.sub(r"【(\d+)(?:†[^】]*)?】", r"[\1]", text)
+    text = re.sub(r"\[(\d+)†[^\]\n]*\]", r"[\1]", text)
     text = re.sub(r"\[([^\]\n]+)\]\([^\n)]*\)",
                   lambda m: "[" + m[1] + "]" if m[1].isdigit() else m[1], text)
     text = re.sub(r"\[(\d+(?:, *\d+)+)\]",
