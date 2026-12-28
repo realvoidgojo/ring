@@ -503,6 +503,7 @@ async def test_indexing_and_persona_failures_logged_safely_and_recoverable(signe
 
     indexed = {**row, "index_status": "indexed", "persona_status": "failed"}
     with (
+        patch.object(conv_routes, "read_sources", return_value={"enabled": False, "documents": []}),
         patch.object(DB, "get_by_id", side_effect=[indexed, {**indexed, "persona_status": "succeeded"}]),
         patch.object(DB, "select", return_value=MagicMock(data=[])),
         patch.object(DB, "update") as update,

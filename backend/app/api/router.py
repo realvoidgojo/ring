@@ -8,6 +8,7 @@ from app.api.routes import (
     calendar,
     context,
     conversations,
+    drive_sources,
     google_auth,
     google_tasks,
     memory,
@@ -21,6 +22,7 @@ public_router.include_router(auth.public_router, tags=["auth"])
 
 api_router = APIRouter(prefix="/api", dependencies=[Depends(get_current_user)])
 api_router.include_router(conversations.router, tags=["conversations"])
+api_router.include_router(drive_sources.router, tags=["drive-sources"])
 api_router.include_router(context.router, tags=["context"])
 api_router.include_router(tasks.router, tags=["tasks"])
 api_router.include_router(reminders.router, tags=["reminders"])

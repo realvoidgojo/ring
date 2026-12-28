@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from uuid import UUID
 import re
 from typing import Any
 
@@ -42,6 +43,7 @@ PERSONAL = {
 
 
 class Turn(BaseModel):
+    conversation_id: UUID | None = None
     message: str = Field(min_length=1, max_length=4000)
     history: list[str] = Field(default_factory=list, max_length=64)
     zone: str = Field(default="UTC", max_length=64)

@@ -7,6 +7,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import get_current_user_id
+from app.services.drive_sources import read_sources, save_sources
 from app.schemas.conversations import (
     ConversationCreate,
     ConversationDetail,
@@ -29,6 +30,15 @@ async def create_conversation_endpoint(
     payload: ConversationCreate,
     user_id: uuid.UUID = Depends(get_current_user_id),
 ) -> ConversationDetail:
+    if payload.sources:
+        if payload.extract:
+            raise HTTPException(422, "Create source chats with extract=false")
+        row = await asyncio.to_thread(save_sources, user_id, payload.sources, create=payload)
+        return ConversationDetail(
+            conversation=ConversationResponse.model_validate(row),
+            sources=await asyncio.to_thread(read_sources, user_id, row["id"]),
+            extracted_tasks=[], extracted_reminders=[],
+        )
     conversation = await create_conversation(
         user_id,
         payload.transcript,
@@ -116,6 +126,7 @@ def get_conversation(conversation_id: uuid.UUID, user_id: uuid.UUID = Depends(ge
 
     return ConversationDetail(
         conversation=ConversationResponse.model_validate(conversation),
+        sources=read_sources(user_id, conversation_id),
         extracted_tasks=[{"id": str(t["id"]), "title": t["title"], "status": t["status"], "due_date": t.get("due_date")} for t in tasks_res.data],
         extracted_reminders=[
             {"id": str(r["id"]), "title": r["title"], "status": r["status"], "remind_at": r["remind_at"]} for r in reminders_res.data

@@ -1,10 +1,43 @@
+export type DriveCitation = {
+  id: number;
+  document_id: string;
+  chunk_number: number;
+  name: string;
+  url: string;
+  page: number | null;
+  heading: string | null;
+};
+
 export type ConversationMessage = {
+  citations?: DriveCitation[];
   who: string;
   text?: string;
   result?: { action: string; data: any };
 };
 
+export type DriveSearchFile = {
+  id: string;
+  name: string;
+  mimeType: string;
+};
+
+export type DriveDocument = {
+  id: string;
+  file_id: string;
+  name: string;
+  mime_type: string;
+  web_link: string | null;
+  modified_time: string;
+  status: "pending" | "indexing" | "ready" | "failed";
+  error: string | null;
+  indexed_at: string | null;
+};
+
+export type SourceSelection = { document_ids: string[]; enabled: boolean };
+export type ChatSources = { documents: DriveDocument[]; enabled: boolean };
+
 export type Conversation = {
+  sources_enabled?: boolean;
   id: string;
   user_id: string;
   transcript: string;

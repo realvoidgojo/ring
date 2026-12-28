@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,6 +22,8 @@ class Settings(BaseSettings):
 
     gemini_api_key: str | None = None
     groq_api_key: str | None = None
+    drive_sources_enabled: bool = True
+    drive_min_similarity: float = Field(default=0.50, ge=0, le=1)
 
     google_client_id: str | None = None
     google_client_secret: str | None = None

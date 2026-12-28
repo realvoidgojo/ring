@@ -57,6 +57,8 @@ from app.services.embeddings import embed_text
 from app.services.google_service import GoogleService
 from app.services.llm_service import _get_client
 from app.services.pending import consume, reserve
+from app.services.drive_sources import require_current_selection
+from app.services.assistant.drive_evidence import Evidence, MARKER, NO_EVIDENCE, build_evidence
 from app.services.vector_store import get_user_profile, search_user_context, upsert_memory_node
 
 logger = logging.getLogger(__name__)
@@ -168,10 +170,92 @@ async def _handle_tool_step(
     return None, res
 
 
+async def _source_context(body, user_id):
+    if body.conversation_id:
+        return await build_evidence(user_id, body, GroqAssistantAdapter(_get_client, allowed_tools=()))
+    return None
+
+
+async def _source_result(user_id, body, evidence: Evidence, provider_turn):
+    await run_in_threadpool(require_current_selection, user_id, body.conversation_id, evidence.selected)
+    tc = provider_turn.tool_call
+    if tc is None:
+        return evidence.answer(provider_turn.reply)
+    # Never dispatch arbitrary calls, even if the model ignores the tool allowlist.
+    if not evidence.action or tc.name != evidence.action:
+        return {"reply": "I can only answer from the selected sources here.", "citations": []}
+    args = check_argument_structure(get_tool_spec(tc.name), tc.raw_args)
+    answer = evidence.answer(args.get("body", ""))
+    if not answer["citations"]:
+        return answer
+    args["body"] = re.sub(r"[ \t]+([.,!?])", r"\1", MARKER.sub("", answer["reply"])).strip()
+    args["subject"] = MARKER.sub("", evidence.clean(args.get("subject", ""))).strip()
+    plan = Plan(action=tc.name, args=args, reply="")
+    # Never use addresses from passages, model replies, or prior tool results.
+    question = validate_plan(plan, [body.message])
+    if question:
+        return {"reply": question, "citations": []}
+    proposal = await run_in_threadpool(propose, user_id, plan)
+    return {**proposal, "citations": answer["citations"]}
+
+
+async def _source_events(user_id, body, evidence, *, stream):
+    """Both transports share the same evidence, model policy and final validation."""
+    if not evidence.docs:
+        yield "done", {"reply": NO_EVIDENCE, "citations": []}
+        return
+    tools = (evidence.action,) if evidence.action else ()
+    adapter = GroqAssistantAdapter(_get_client, allowed_tools=tools)
+    try:
+        emitted = ""
+        if stream:
+            provider_turn = None
+            pending = ""
+            async for item in adapter.stream_turn(evidence.messages):
+                if item.turn is not None:
+                    provider_turn = item.turn
+                # Never expose partial citation IDs, URLs, or unvalidated tool output.
+                # Full summaries require coverage validation across all selected files.
+                if item.text and not tools and not evidence.whole:
+                    pending += item.text
+                    if "\n" in pending:
+                        complete = pending.rsplit("\n", 1)[0]
+                        safe = evidence.clean(complete).strip()
+                        if safe != emitted and safe.startswith(emitted) and evidence.citations(safe):
+                            await run_in_threadpool(
+                                require_current_selection, user_id, body.conversation_id, evidence.selected
+                            )
+                            yield "delta", {"delta": safe[len(emitted):]}
+                            emitted = safe
+            if provider_turn is None:
+                raise MalformedToolCallError("Empty provider stream")
+        else:
+            provider_turn = await adapter.complete_turn(evidence.messages)
+        result = await _source_result(user_id, body, evidence, provider_turn)
+        if stream:
+            if not result["reply"].startswith(emitted):
+                raise HTTPException(503, "Could not verify the streamed answer. Please retry.")
+            remaining = result["reply"][len(emitted):]
+            if remaining:
+                yield "delta", {"delta": remaining}
+        yield "done", result
+    except HTTPException:
+        raise
+    except (MalformedToolCallError, ToolValidationError, ValidationError):
+        raise HTTPException(422, "Please rephrase that request") from None
+    except Exception as exc:
+        logger.warning("Drive answer failed (%s)", type(exc).__name__)
+        raise HTTPException(503, "Could not answer from these sources. Please retry.") from None
+
+
 @router.post("/turn")
 async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
+    evidence = await _source_context(body, user_id)
     if not settings.groq_api_key:
         raise HTTPException(503, "Set GROQ_API_KEY to enable assistant conversations")
+    if evidence is not None:
+        async for _, result in _source_events(user_id, body, evidence, stream=False):
+            return result
     history = turn_history(body)
     if is_reference_click(body.message):
         if result := await run_in_threadpool(direct_read, history, user_id):
@@ -229,6 +313,7 @@ async def turn(body: Turn, user_id: UUID = Depends(get_current_user_id)):
 
 @router.post("/turn/stream")
 async def turn_stream(body: Turn, user_id: UUID = Depends(get_current_user_id)):
+    evidence = await _source_context(body, user_id)
     if not settings.groq_api_key:
         raise HTTPException(503, "Set GROQ_API_KEY to enable assistant conversations")
     history = turn_history(body)
@@ -241,6 +326,10 @@ async def turn_stream(body: Turn, user_id: UUID = Depends(get_current_user_id)):
         steps: list[dict] = []
         seen_calls: set[tuple[str, str]] = set()
         try:
+            if evidence is not None:
+                async for event, payload in _source_events(user_id, body, evidence, stream=True):
+                    yield sse(event, payload)
+                return
             if is_reference_click(body.message):
                 if result := await run_in_threadpool(direct_read, step_history, user_id):
                     yield sse("done", result)

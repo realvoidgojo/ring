@@ -230,15 +230,17 @@ def format_assistant_tool_call_message(tool_call: ToolCallRequest) -> dict[str, 
 class GroqAssistantAdapter:
     """Translates Ring's typed context & registry tools into Groq native tool calls."""
 
-    def __init__(self, get_client_fn, model: str | None = None):
+    def __init__(self, get_client_fn, model: str | None = None, *, allowed_tools: tuple[str, ...] | None = None):
+        self._allowed_tools = allowed_tools
         self._get_client = get_client_fn
         self._model = model or settings.reasoning_llm_model
 
     async def _request(self, messages: list[dict[str, Any]], *, stream: bool = False):
-        options = dict(
-            temperature=0.3, max_tokens=4096, tools=openai_tools(),
-            tool_choice="auto", messages=messages,
-        )
+        options = dict(temperature=0.3, max_tokens=4096, messages=messages)
+        tools = (openai_tools() if self._allowed_tools is None else
+                 [get_tool_spec(name).to_openai_tool() for name in self._allowed_tools])
+        if tools:
+            options.update(tools=tools, tool_choice="auto")
         if stream:
             options["stream"] = True
         create = self._get_client().chat.completions.create

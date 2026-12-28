@@ -7,9 +7,11 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.schemas.common import ORMModel
+from app.schemas.drive_sources import InitialSources, ChatSources
 
 
 class ConversationCreate(BaseModel):
+    sources: InitialSources | None = None
     transcript: str = Field(min_length=1, max_length=40000)
     summary: str | None = Field(default=None, max_length=160)
     messages: list[dict[str, Any]] | None = None
@@ -30,6 +32,7 @@ class ConversationUpdate(BaseModel):
 
 
 class ConversationResponse(ORMModel):
+    sources_enabled: bool = False
     id: uuid.UUID
     user_id: uuid.UUID
     transcript: str
@@ -46,6 +49,7 @@ class ConversationResponse(ORMModel):
 
 
 class ConversationDetail(BaseModel):
+    sources: ChatSources | None = None
     conversation: ConversationResponse
     extracted_tasks: list[dict]
     extracted_reminders: list[dict]

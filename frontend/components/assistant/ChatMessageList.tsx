@@ -3,6 +3,7 @@
 import { RefObject } from "react";
 import { ActionReview, ToolResultCard, type Line, type Proposal } from "../ToolCards";
 import { MarkdownText } from "../MarkdownText";
+import { SourceCitationsList } from "./SourceCitation";
 
 const QUICK_PROMPTS = [
   "Check recent emails",
@@ -97,9 +98,12 @@ export function ChatMessageList({
                       onFollowUp={(prompt, label) => onSend(prompt, label)}
                     />
                   ) : (
-                    <div className="w-full">
+                    <div className="w-full space-y-2">
                       {line.text ? (
-                        <MarkdownText text={line.text} />
+                        <>
+                          <MarkdownText text={line.text} citations={line.citations} />
+                          <SourceCitationsList citations={line.citations} />
+                        </>
                       ) : (
                         <span className="text-sm text-zinc-400">{busy ? "…" : ""}</span>
                       )}

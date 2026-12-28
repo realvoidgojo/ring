@@ -1,10 +1,16 @@
 "use client";
 
-import React from "react";
+import React, { useMemo } from "react";
+import type { DriveCitation } from "@/lib/types";
+import { SourceCitation } from "./assistant/SourceCitation";
+import { isValidDriveUrl } from "./assistant/driveSourceUtils";
 
-function renderInline(text: string): React.ReactNode[] {
+function renderInline(
+  text: string,
+  citationMap?: Map<number, DriveCitation>
+): React.ReactNode[] {
   const tokens: React.ReactNode[] = [];
-  const regex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g;
+  const regex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\[(\d+)\](?!\())/g;
   let last = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -17,7 +23,7 @@ function renderInline(text: string): React.ReactNode[] {
     if (raw.startsWith("**") && raw.endsWith("**")) {
       tokens.push(
         <strong key={key++} className="font-semibold text-white">
-          {raw.slice(2, -2)}
+          {renderInline(raw.slice(2, -2), citationMap)}
         </strong>
       );
     } else if (raw.startsWith("`") && raw.endsWith("`")) {
@@ -29,7 +35,7 @@ function renderInline(text: string): React.ReactNode[] {
     } else if (raw.startsWith("*") && raw.endsWith("*")) {
       tokens.push(
         <em key={key++} className="italic text-zinc-200">
-          {raw.slice(1, -1)}
+          {renderInline(raw.slice(1, -1), citationMap)}
         </em>
       );
     } else if (match[2] && match[3]) {
@@ -44,6 +50,13 @@ function renderInline(text: string): React.ReactNode[] {
           {match[2]}
         </a>
       );
+    } else if (match[4]) {
+      const citation = citationMap?.get(Number(match[4]));
+      if (citation) {
+        tokens.push(<SourceCitation key={key++} citation={citation} />);
+      } else {
+        tokens.push(raw);
+      }
     } else {
       tokens.push(raw);
     }
@@ -84,7 +97,24 @@ function readTable(lines: string[], start: number) {
   return { headers, rows, align, next };
 }
 
-export function MarkdownText({ text }: { text: string }) {
+export function MarkdownText({
+  text,
+  citations,
+}: {
+  text: string;
+  citations?: DriveCitation[];
+}) {
+  const citationMap = useMemo(() => {
+    if (!citations || citations.length === 0) return undefined;
+    const map = new Map<number, DriveCitation>();
+    for (const c of citations) {
+      if (isValidDriveUrl(c.url)) {
+        map.set(c.id, c);
+      }
+    }
+    return map.size > 0 ? map : undefined;
+  }, [citations]);
+
   const parts = text.split(/(```[\s\S]*?```)/g);
 
   return (
@@ -111,7 +141,7 @@ export function MarkdownText({ text }: { text: string }) {
           if (!paraLines.length) return;
           blocks.push(
             <p key={blocks.length} className="whitespace-pre-wrap">
-              {renderInline(paraLines.join("\n"))}
+              {renderInline(paraLines.join("\n"), citationMap)}
             </p>
           );
           paraLines = [];
@@ -127,7 +157,7 @@ export function MarkdownText({ text }: { text: string }) {
               className={ordered ? "list-decimal pl-5 space-y-1" : "list-disc pl-5 space-y-1"}
             >
               {listItems.map((item, i) => (
-                <li key={i}>{renderInline(item.text)}</li>
+                <li key={i}>{renderInline(item.text, citationMap)}</li>
               ))}
             </Tag>
           );
@@ -146,7 +176,7 @@ export function MarkdownText({ text }: { text: string }) {
                     <tr>
                       {table.headers.map((header, column) => (
                         <th key={column} scope="col" className={`min-w-24 px-3 py-2.5 font-medium ${table.align[column]}`}>
-                          {renderInline(header)}
+                          {renderInline(header, citationMap)}
                         </th>
                       ))}
                     </tr>
@@ -156,7 +186,7 @@ export function MarkdownText({ text }: { text: string }) {
                       <tr key={index} className="border-t border-zinc-800">
                         {row.map((cell, column) => (
                           <td key={column} className={`px-3 py-2.5 align-top text-zinc-300 ${table.align[column]}`}>
-                            {renderInline(cell)}
+                            {renderInline(cell, citationMap)}
                           </td>
                         ))}
                       </tr>
@@ -188,7 +218,7 @@ export function MarkdownText({ text }: { text: string }) {
                   : "text-sm font-semibold text-zinc-100";
             blocks.push(
               <div key={blocks.length} className={cls}>
-                {renderInline(headingMatch[2])}
+                {renderInline(headingMatch[2], citationMap)}
               </div>
             );
             continue;

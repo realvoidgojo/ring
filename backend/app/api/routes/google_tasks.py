@@ -38,7 +38,7 @@ def schedule_calendar_event(
 
 @router.get("/drive/search")
 def search_drive(
-    query: str,
+    query: str = "",
     user_id = Depends(get_current_user_id),
 ):
     try:

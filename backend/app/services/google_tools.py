@@ -103,13 +103,23 @@ def get_drive_tools(user_id: Any):
     drive = service.get_drive_service()
     if not drive: return {}
 
-    def search_files(query: str):
-        results = drive.files().list(
-            q=f"name contains '{query}' or fullText contains '{query}'",
-            spaces='drive',
-            fields='files(id, name, mimeType)',
-        ).execute()
-        return results.get('files', [])
+    def search_files(query: str = ""):
+        cleaned = query.strip()
+        kwargs: dict[str, Any] = {
+            "spaces": "drive",
+            "pageSize": 25,
+            "supportsAllDrives": True,
+            "includeItemsFromAllDrives": True,
+            "fields": "files(id, name, mimeType)",
+        }
+        if cleaned:
+            escaped = cleaned.replace("\\", "\\\\").replace("'", "\\'")
+            kwargs["q"] = f"trashed = false and (name contains '{escaped}' or fullText contains '{escaped}')"
+        else:
+            kwargs["q"] = "trashed = false"
+            kwargs["orderBy"] = "modifiedTime desc"
+        results = drive.files().list(**kwargs).execute()
+        return results.get("files", [])
 
     def read_file_content(file_id: str):
         # Simplification: only read text/plain or Google Docs (as text)

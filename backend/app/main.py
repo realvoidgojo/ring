@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 import logging
 import uuid
@@ -15,7 +17,30 @@ from app.core.telemetry import (
 configure_logging()
 logger = logging.getLogger("ring.api")
 
-app = FastAPI(title="Ring API")
+
+async def _expire_drive_uploads():
+    from app.services.drive_sources import purge_expired
+
+    while True:
+        await asyncio.sleep(3600)
+        try:
+            await asyncio.to_thread(purge_expired)
+        except Exception:
+            logger.exception("Failed to expire unattached Drive sources")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    cleanup = asyncio.create_task(_expire_drive_uploads())
+    try:
+        yield
+    finally:
+        cleanup.cancel()
+        with suppress(asyncio.CancelledError):
+            await cleanup
+
+
+app = FastAPI(title="Ring API", lifespan=lifespan)
 app.add_middleware(RequestTelemetryMiddleware)
 app.add_middleware(
     CORSMiddleware,

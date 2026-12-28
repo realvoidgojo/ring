@@ -174,7 +174,7 @@ function decodeSnippet(text: string) {
 
 export type Proposal = { target?: string; pending: string; action: string; args: Record<string, string> };
 export type ToolResultPayload = { action: string; data: any };
-export type Line = { who: string; text?: string; result?: ToolResultPayload };
+export type Line = { who: string; text?: string; result?: ToolResultPayload; citations?: import("@/lib/types").DriveCitation[] };
 
 const DESTRUCTIVE_ACTIONS = new Set([
   "mail_send",

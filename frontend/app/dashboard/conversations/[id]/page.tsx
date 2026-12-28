@@ -108,6 +108,7 @@ export default function ConversationThreadPage() {
   return (
     <Assistant
       initialConversationId={conv.id}
+      initialSources={data.sources}
       initialLines={savedMessages}
       initialDialogue={dialogueHistory}
       initialSummary={conv.summary || "Chat"}

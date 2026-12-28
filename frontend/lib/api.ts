@@ -1,4 +1,4 @@
-import type { Conversation, Reminder, Task } from "@/lib/types";
+import type { ChatSources, Conversation, DriveCitation, DriveDocument, DriveSearchFile, Reminder, SourceSelection, Task } from "@/lib/types";
 import { getRealUserId } from "./user";
 import { clearSession } from "./auth";
 
@@ -18,6 +18,20 @@ async function getAuthHeaders() {
   };
 }
 
+
+export class ApiError extends Error {
+  readonly detail?: string;
+
+  constructor(readonly status: number, body: string) {
+    super(`API Error (${status}): ${body}`);
+    try {
+      const parsed = JSON.parse(body);
+      this.detail = typeof parsed?.detail === "string" ? parsed.detail : undefined;
+    } catch {
+      // Proxies may return a plain text error.
+    }
+  }
+}
 
 async function apiFetch(path: string, options: RequestInit = {}) {
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
@@ -56,7 +70,7 @@ async function apiFetch(path: string, options: RequestInit = {}) {
       } catch {
         detail = res.statusText;
       }
-      throw new Error(`API Error (${res.status}): ${detail || res.statusText}`);
+      throw new ApiError(res.status, detail || res.statusText);
     }
     return res.status === 204 ? null : res.json();
   } catch (err: any) {
@@ -72,11 +86,61 @@ export async function listConversations(userId: string): Promise<Conversation[]>
   return apiFetch("/api/conversations", { headers: await getAuthHeaders(), cache: "no-store" });
 }
 
+export function searchDriveSources(
+  query: string,
+  signal?: AbortSignal
+): Promise<{
+  files: DriveSearchFile[];
+}> {
+  return apiFetch("/api/google/drive/search?query=" + encodeURIComponent(query), {
+    cache: "no-store",
+    signal,
+  });
+}
+
+export function registerDriveSource(file_id: string, signal?: AbortSignal): Promise<DriveDocument> {
+  return apiFetch("/api/drive/sources", {
+    method: "POST",
+    body: JSON.stringify({ file_id }),
+    signal,
+  });
+}
+
+export function getDriveSource(id: string, signal?: AbortSignal): Promise<DriveDocument> {
+  return apiFetch("/api/drive/sources/" + encodeURIComponent(id), {
+    cache: "no-store",
+    signal,
+  });
+}
+
+export function refreshDriveSource(id: string, signal?: AbortSignal): Promise<DriveDocument> {
+  return apiFetch("/api/drive/sources/" + encodeURIComponent(id) + "/refresh", {
+    method: "POST",
+    signal,
+  });
+}
+
+export function conversationSources(
+  id: string,
+  selection?: SourceSelection,
+  signal?: AbortSignal
+): Promise<ChatSources> {
+  return apiFetch(
+    "/api/conversations/" + encodeURIComponent(id) + "/sources",
+    selection
+      ? { method: "PUT", body: JSON.stringify(selection), signal }
+      : { cache: "no-store", signal }
+  );
+}
+
 export async function createConversation(
   userId: string,
   transcript: string,
   tags?: string[],
-  options?: { summary?: string; messages?: unknown[]; extract?: boolean; timezone?: string }
+  options?: {
+    summary?: string; messages?: unknown[]; extract?: boolean; timezone?: string;
+    sources?: SourceSelection & { request_id: string };
+  }
 ) {
   return apiFetch("/api/conversations", {
     method: "POST",
@@ -84,6 +148,7 @@ export async function createConversation(
     body: JSON.stringify({
       transcript,
       tags,
+      sources: options?.sources,
       summary: options?.summary,
       messages: options?.messages,
       extract: options?.extract ?? true,
@@ -268,7 +333,15 @@ export async function updateGoogleSettings(userId: string, settings: any) {
 
 // Google Workspace Tools
 export async function listCalendarEvents(userId: string) {
-  return apiFetch("/api/google/calendar/list", { headers: await getAuthHeaders() });
+  try {
+    return await apiFetch("/api/google/calendar/list", { headers: await getAuthHeaders() });
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 400 &&
+        err.detail === "Google Calendar not connected") {
+      return { connected: false, events: [] };
+    }
+    throw err;
+  }
 }
 export async function scheduleEvent(userId: string, event: any) {
   return apiFetch("/api/google/calendar/schedule", {
@@ -331,7 +404,7 @@ export async function transcribeAudio(blob: Blob, language = "en", signal?: Abor
 }
 
 export async function streamAssistantTurn(
-  payload: { message: string; history: string[]; zone: string },
+  payload: { message: string; history: string[]; zone: string; conversation_id?: string },
   onDelta: (delta: string) => void,
   signal?: AbortSignal
 ): Promise<{
@@ -341,6 +414,7 @@ export async function streamAssistantTurn(
   args?: Record<string, string>;
   target?: string;
   result?: any;
+  citations?: DriveCitation[];
   results?: Array<{ action: string; result: any }>;
 }> {
   const headers = await getAuthHeaders();
@@ -359,7 +433,8 @@ export async function streamAssistantTurn(
     } catch {
       detail = res.statusText;
     }
-    throw new Error(detail || `API Error (${res.status})`);
+    const error = new ApiError(res.status, detail);
+    throw new Error(typeof error.detail === "string" ? error.detail : "Could not start the reply. Try again.");
   }
   if (!res.body) {
     return postAuthenticated("/api/assistant/turn", payload);

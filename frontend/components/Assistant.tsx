@@ -10,10 +10,14 @@ import {
   streamAssistantTurn,
   updateConversation,
 } from "@/lib/api";
+import type { ChatSources as ChatSourcesData } from "@/lib/types";
 import { getRealUserId } from "@/lib/user";
 import { type Line, type Proposal } from "./ToolCards";
 import { ChatMessageList } from "./assistant/ChatMessageList";
 import { ChatComposer } from "./assistant/ChatComposer";
+import { ChatSources } from "./assistant/ChatSources";
+import { DriveSourcePicker } from "./assistant/DriveSourcePicker";
+import { useChatSources } from "./assistant/useChatSources";
 import { useVoiceSession } from "./assistant/useVoiceSession";
 import { turnHistory, formatToolContext } from "@/lib/voice";
 
@@ -35,6 +39,7 @@ export function Assistant({
   tag = "chat",
   demo = false,
   initialConversationId,
+  initialSources,
   initialLines,
   initialDialogue,
   initialSummary,
@@ -46,6 +51,7 @@ export function Assistant({
   tag?: string;
   demo?: boolean;
   initialConversationId?: string;
+  initialSources?: ChatSourcesData;
   initialLines?: Line[];
   initialDialogue?: string[];
   initialSummary?: string;
@@ -67,10 +73,12 @@ export function Assistant({
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => setDismissed(false), [memoryStatus, initialConversationId]);
   const [showExtracted, setShowExtracted] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const dialogue = useRef<string[]>(initialDialogue ?? []);
   const linesRef = useRef<Line[]>(initialLines ?? []);
   const draftRef = useRef("");
   const conversationIdRef = useRef<string | undefined>(initialConversationId);
+  const firstRequest = useRef<{ message: string; id: string } | null>(null);
   const pendingSave = useRef(Promise.resolve(true));
   const mounted = useRef(true);
   const bottom = useRef<HTMLDivElement>(null);
@@ -78,6 +86,16 @@ export function Assistant({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
   const voiceRef = useRef<ReturnType<typeof useVoiceSession> | null>(null);
+  const sources = useChatSources({
+    demo,
+    initialConversationId,
+    conversationId,
+    initialSources,
+    locked: busy || !!proposal,
+  });
+  const getSelection = sources.getSelection;
+  const refreshSourcesFromServer = sources.refreshFromServer;
+  const sendBlockedReason = sources.sendBlockedReason;
 
   useEffect(() => {
     linesRef.current = lines;
@@ -152,17 +170,26 @@ export function Assistant({
     async (text: string, label?: string) => {
       const message = text.trim();
       if (!message) return;
+      if (!demo && sendBlockedReason) {
+        setNotice(sendBlockedReason);
+        return;
+      }
       setBusy(true);
       setDraft("");
       setNotice("");
       follow.current = true;
       if (voiceRef.current?.isVoiceActive()) voiceRef.current.setVoicePhase("Thinking…");
 
+      const currentSelection = getSelection();
       const userLine: Line = { who: "You", text: label ?? message };
       const previousLines = linesRef.current;
       const previousDialogueLength = dialogue.current.length;
-      const placeholderIndex = previousLines.length + 1;
-      const withPlaceholder: Line[] = [...linesRef.current, userLine, { who: "Ring", text: "" }];
+      // Reloading a source chat after an interrupted first turn restores its saved user line.
+      const replay = currentSelection.document_ids.length > 0 && previousLines.length === 1 &&
+        previousLines[0].who === "You" && previousLines[0].text === userLine.text;
+      const submitted = replay ? previousLines : [...previousLines, userLine];
+      const placeholderIndex = submitted.length;
+      const withPlaceholder: Line[] = [...submitted, { who: "Ring", text: "" }];
       setLines(withPlaceholder);
       linesRef.current = withPlaceholder;
 
@@ -192,11 +219,37 @@ export function Assistant({
           return;
         }
 
+        // Source chats need a durable ID before the first provider request.
+        // Keep the key across network failures and reuse the saved ID on retry.
+        if (!conversationIdRef.current && currentSelection.document_ids.length > 0) {
+          if (firstRequest.current?.message !== message) {
+            firstRequest.current = { message, id: crypto.randomUUID() };
+          }
+          const initialPayload = { ...currentSelection, request_id: firstRequest.current.id };
+          const create = pendingSave.current.then(async () => {
+            if (conversationIdRef.current) return true;
+            const result = await createConversation((await getRealUserId()) || "", "You: " + message, [tag], {
+              messages: [userLine], extract: false, sources: initialPayload,
+            });
+            const id = result?.conversation?.id;
+            if (!id) throw new Error("Missing conversation ID");
+            conversationIdRef.current = id;
+            if (mounted.current) {
+              setConversationId(id);
+              window.history.replaceState(null, "", "/dashboard/conversations/" + id);
+              window.dispatchEvent(new CustomEvent("ring:conversations-updated"));
+            }
+            return true;
+          });
+          pendingSave.current = create.catch(() => false);
+          await create;
+        }
         let streamedText = "";
         const data = await streamAssistantTurn(
           {
             message,
-            history: turnHistory(dialogue.current),
+            conversation_id: conversationIdRef.current,
+            history: turnHistory(replay ? [] : dialogue.current),
             zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           },
           (delta) => {
@@ -208,9 +261,10 @@ export function Assistant({
         );
 
         let finalLines = linesRef.current.map((l, idx) =>
-          idx === placeholderIndex ? { who: "Ring", text: data.reply } : l
+          idx === placeholderIndex ? { who: "Ring", text: data.reply, citations: data.citations } : l
         );
-        dialogue.current.push("You: " + message, "Ring: " + data.reply);
+        if (!replay) dialogue.current.push("You: " + message);
+        dialogue.current.push("Ring: " + data.reply);
         const stepResults = Array.isArray(data.results)
           ? data.results
           : data.result !== undefined && data.result !== null && data.action
@@ -236,11 +290,14 @@ export function Assistant({
         linesRef.current = previousLines;
         if (!label) setDraft((current) => current || message);
         setNotice(err?.message || "Could not reach Ring. Try again.");
+        if (conversationIdRef.current && currentSelection.enabled) {
+          void refreshSourcesFromServer();
+        }
       } finally {
         setBusy(false);
       }
     },
-    [demo, persistThread]
+    [demo, getSelection, persistThread, refreshSourcesFromServer, sendBlockedReason, tag]
   );
 
   const voice = useVoiceSession({
@@ -499,6 +556,7 @@ export function Assistant({
             onDecide={(choice) => void decide(choice)}
           />
           <ChatComposer
+            demo={demo}
             demoDraft={demoDraft}
             notice={notice || (dismissed ? "" : memoryStatus === "unsaved" ? "Latest messages haven’t been saved. Choose Retry save before leaving."
               : memoryStatus === "index" ? "Chat saved. Ring couldn’t add it to memory." : "")}
@@ -512,6 +570,23 @@ export function Assistant({
             canVoice={voice.canVoice}
             draft={draft}
             textareaRef={textareaRef}
+            sourcesBlocked={!!sources.sendBlockedReason}
+            onOpenSourcePicker={() => setPickerOpen(true)}
+            sourcesSlot={
+              !demo ? (
+                <ChatSources
+                  documents={sources.documents}
+                  enabled={sources.enabled}
+                  locked={busy || !!proposal}
+                  syncError={sources.syncError}
+                  sendBlockedReason={sources.sendBlockedReason}
+                  onToggleEnabled={() => sources.toggleEnabled()}
+                  onRefresh={(doc) => sources.refreshDocument(doc)}
+                  onRemove={(doc) => sources.removeDocument(doc)}
+                  onRetrySync={() => sources.retrySync()}
+                />
+              ) : undefined
+            }
             onDraftChange={setDraft}
             onSend={(text) => void send(text)}
             onStartDictation={voice.startDictation}
@@ -522,6 +597,15 @@ export function Assistant({
             onFinishWhisperVoiceTurn={voice.finishWhisperVoiceTurn}
           />
         </div>
+      )}
+
+      {!demo && (
+        <DriveSourcePicker
+          isOpen={pickerOpen}
+          attachedDocuments={sources.documents}
+          onClose={() => setPickerOpen(false)}
+          onAdd={(files) => sources.addFiles(files)}
+        />
       )}
     </div>
   );
