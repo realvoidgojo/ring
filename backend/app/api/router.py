@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends
-from app.api.deps import get_current_user
+from app.services.usage import bind_usage
+from app.api.routes import usage
 
 from app.api.routes import (
     assistant,
@@ -20,7 +21,8 @@ from app.api.routes import (
 public_router = APIRouter(prefix="/api")
 public_router.include_router(auth.public_router, tags=["auth"])
 
-api_router = APIRouter(prefix="/api", dependencies=[Depends(get_current_user)])
+api_router = APIRouter(prefix="/api", dependencies=[Depends(bind_usage)])
+api_router.include_router(usage.router, tags=["usage"])
 api_router.include_router(conversations.router, tags=["conversations"])
 api_router.include_router(drive_sources.router, tags=["drive-sources"])
 api_router.include_router(context.router, tags=["context"])

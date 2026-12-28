@@ -5,6 +5,7 @@ from typing import Any
 from groq import AsyncGroq
 import httpx
 
+from app.services.usage import metered, capture_limits
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,7 @@ def _get_client() -> AsyncGroq:
             raise RuntimeError("GROQ_API_KEY is not configured")
         _async_client = AsyncGroq(
             api_key=settings.groq_api_key,
+            http_client=httpx.AsyncClient(event_hooks={"response": [capture_limits]}),
             timeout=httpx.Timeout(30.0, connect=10.0),
         )
     return _async_client
@@ -76,7 +78,7 @@ async def process_full_conversation(transcript: str, existing_profile: dict, tim
 
     try:
         client = _get_client()
-        response = await client.chat.completions.create(
+        response = await metered(client.chat.completions.create, "background",
             model=settings.reasoning_llm_model,
             messages=[{"role": "user", "content": prompt}],
             temperature=0.1,
@@ -124,7 +126,7 @@ async def extract_user_persona(you_messages: list[str], existing_profile: dict[s
     )
     client = _get_client()
     strict = settings.fast_llm_model in {"openai/gpt-oss-20b", "openai/gpt-oss-120b"}
-    response = await client.chat.completions.create(
+    response = await metered(client.chat.completions.create, "background",
         model=settings.fast_llm_model,
         messages=[{"role": "user", "content": prompt}],
         temperature=0.1,

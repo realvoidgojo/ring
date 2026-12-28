@@ -2,6 +2,7 @@ import logging
 import re
 import json
 from groq import AsyncGroq
+from app.services.usage import metered
 from app.core.config import settings
 from datetime import datetime
 
@@ -32,7 +33,7 @@ async def extract_event_details_via_groq(transcript: str, timezone_str: str = "U
     recent_transcript = "\n".join(transcript.strip().split("\n")[-12:])
     
     try:
-        response = await client.chat.completions.create(
+        response = await metered(client.chat.completions.create, "background",
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": f"Context: The current local time (User's Timezone {timezone_str}) is {current_time_user}.\n\nRecent Transcript to analyze:\n{recent_transcript}"}

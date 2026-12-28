@@ -13,6 +13,7 @@ from groq import APIError as GroqAPIError
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from app.services.usage import metered
 from app.api.deps import get_current_user_id
 from app.core.config import settings
 from app.services import references
@@ -546,6 +547,11 @@ async def _source_result(user_id, body, evidence: Evidence, provider_turn, capab
         verified_seed.append(str(active["args"]["to"]))
     question = validate_plan(plan, [body.message, *verified_seed])
     if question:
+        # Discard unsupported recipients before they can become trusted action state.
+        if plan.args.get("to") and plan.args["to"].casefold() not in {
+            email.casefold() for email in extract_verified_emails([body.message, *verified_seed])
+        }:
+            return {"reply": question, "citations": citations}
         if body.conversation_id and "to" in spec.field_names:
             await run_in_threadpool(
                 save_action_state,
@@ -933,7 +939,7 @@ async def transcribe(
         raise HTTPException(413, "Audio recording too large")
     lang = re.sub(r"[^a-zA-Z]", "", language.split("-")[0])[:2].lower() or "en"
     try:
-        result = await _get_client().audio.transcriptions.create(
+        result = await metered(_get_client().audio.transcriptions.create, "transcription",
             file=(file.filename or "voice.webm", raw),
             model="whisper-large-v3-turbo",
             language=lang,

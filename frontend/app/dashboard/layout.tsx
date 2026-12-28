@@ -2,9 +2,11 @@
 
 import { ReactNode, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { UsageWarning } from "@/components/Usage";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Bell,
+  ChartNoAxesColumn,
   Box,
   Brain,
   Calendar,
@@ -35,6 +37,7 @@ const WORKSPACE_LINKS = [
   { href: "/dashboard/calendar", icon: Calendar, label: "Calendar" },
   { href: "/dashboard/memory", icon: Brain, label: "Memory" },
   { href: "/dashboard/apps", icon: Box, label: "Apps" },
+  { href: "/dashboard/usage", icon: ChartNoAxesColumn, label: "Usage" },
 ];
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
@@ -357,6 +360,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           </div>
         )}
 
+        {isChatRoute && !demoMode && <UsageWarning />}
         {due.length > 0 && (
           <Link
             href="/dashboard/reminders"

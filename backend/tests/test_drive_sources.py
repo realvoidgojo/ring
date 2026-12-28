@@ -457,8 +457,10 @@ def test_revoke_access_before_retrieval(grounded, session, monkeypatch):
     model.assert_not_called()
 
 
-def test_six_passages_and_labeled_similarity_cutoff(grounded, monkeypatch):
+def test_adaptive_passages_and_labeled_similarity_cutoff(grounded, monkeypatch):
     client, body, first, _ = grounded
+    # Exercise the vector-only path without a BM25 match on "renewal".
+    body["message"] = "What is the deadline?"
     # Eight relevant passages (including chunk 0 at 0.8), plus a 0.49 distractor.
     for number, score in enumerate([0.99, 0.97, 0.92, 0.87, 0.78, 0.72, 0.55, 0.49], 1):
         vector = [score, (1 - score**2)**0.5] + [0] * 766
@@ -466,7 +468,7 @@ def test_six_passages_and_labeled_similarity_cutoff(grounded, monkeypatch):
                     VALUES (%s,%s,%s,%s::vector)""", (first, number, f"passage {number}", json.dumps(vector)))
     model = AsyncMock(return_value=ProviderTurn("Supported [1]."))
     monkeypatch.setattr(GroqAssistantAdapter, "complete_turn", model)
-    for cutoff, expected in [(0.50, 6), (0.90, 3), (0.98, 1)]:
+    for cutoff, expected in [(0.50, 4), (0.90, 3), (0.98, 1)]:
         monkeypatch.setattr(settings, "drive_min_similarity", cutoff)
         answer = client.post("/api/assistant/turn", json=body).json()
         assert answer["citations"][0]["chunk_number"] == 1

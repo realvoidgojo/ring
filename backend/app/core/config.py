@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     session_cookie_name: str = "ring_session"
 
     gemini_api_key: str | None = None
+    usage_owner_id: str | None = None
+    daily_token_warning: int | None = Field(default=None, gt=0)
     groq_api_key: str | None = None
     drive_sources_enabled: bool = True
     drive_min_similarity: float = Field(default=0.50, ge=0, le=1)

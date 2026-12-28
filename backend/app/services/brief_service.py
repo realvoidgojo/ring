@@ -2,6 +2,7 @@ import logging
 from uuid import UUID
 from typing import List, Dict
 from groq import AsyncGroq
+from app.services.usage import metered
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -61,7 +62,7 @@ Knowledge:
 """
 
     try:
-        response = await client.chat.completions.create(
+        response = await metered(client.chat.completions.create, "background",
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": f"Generate the brief for the meeting: {event_summary}"}

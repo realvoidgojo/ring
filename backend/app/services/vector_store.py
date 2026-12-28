@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import logging
+import re
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from app.services.db import DatabaseService as DB
 from app.services.embeddings import embed_text
+from app.services.retrieval import hybrid, terms
 
 logger = logging.getLogger(__name__)
 
@@ -191,21 +193,21 @@ def search_user_context(user_id, embedding, limit=5, query=""):
         ), candidates AS (
             SELECT f.id, f.source, f.payload, f.created_at,
                    coalesce(1 - (f.embedding <=> %s::vector), 0) AS similarity,
-                   ts_rank_cd(to_tsvector('simple', coalesce(f.payload->>'text', '')),
-                              websearch_to_tsquery('simple', %s)) AS lexical
+                   regexp_split_to_array(lower(f.payload->>'text'), '[^[:alnum:]_]+') && %s::text[] AS lexical
             FROM filtered f
+        ), ranked AS (
+            SELECT *, row_number() OVER (PARTITION BY lexical ORDER BY similarity DESC, created_at DESC) AS position
+            FROM candidates WHERE similarity >= 0.58 OR lexical
         )
-        SELECT id, source, payload, similarity + least(lexical * 3, 0.5) AS score
-        FROM candidates WHERE similarity >= 0.58 OR lexical > 0
-        ORDER BY score DESC, created_at DESC LIMIT %s
+        SELECT id, source, payload, similarity
+        FROM ranked WHERE position <= %s ORDER BY similarity DESC, created_at DESC
         """,
-        (str(user_id), str(user_id), str(user_id), _format_vector(embedding), query[:512], limit * 3),
+        (str(user_id), str(user_id), str(user_id), _format_vector(embedding),
+         re.findall(r"\w+", " ".join(terms(query))), max(80, limit * 5)),
     )
+    passages = [(r.get("payload") or {}).get("text") or "" for r in rows]
     results, seen = [], set()
-    top_score = rows[0]["score"] if rows else 0
-    for row in rows:
-        if top_score >= 0.65 and row["score"] < top_score - 0.15:
-            continue
+    for row in hybrid(query, rows, passages, .58, limit):
         key = _norm_memory_text((row.get("payload") or {}).get("text"))
         if key and key not in seen:
             seen.add(key)

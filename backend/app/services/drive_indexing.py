@@ -119,7 +119,19 @@ def split_pages(pages):
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=CHUNK_SIZE, chunk_overlap=OVERLAP, length_function=token_count,
     )
-    chunks = splitter.split_documents(pages)
+    from app.services.chunking import topic_break
+    chunks = []
+    for i, passage in enumerate(splitter.split_documents(pages)):
+        text = passage.page_content
+        boundary = topic_break(text) if i % 5 == 4 and token_count(text) >= 400 else None
+        if boundary:
+            start = max(0, boundary-400)
+            while token_count(text[start:boundary]) > OVERLAP:
+                start += 1
+            chunks.extend(passage.model_copy(update={"page_content": part})
+                          for part in (text[:boundary], text[start:]))
+        else:
+            chunks.append(passage)
     if not chunks or len(chunks) > MAX_CHUNKS:
         raise IndexFailure("Could not split this file into 1–64 passages. Try a smaller file.")
     return chunks

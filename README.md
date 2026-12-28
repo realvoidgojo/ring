@@ -2,6 +2,16 @@
 
 Ring automatically indexes each completed chat turn for recall. New chat waits for pending saves and opens a fresh session. Tasks, reminders and memory graph entries require an explicit request and confirmation in chat. Saving or closing a conversation never creates those items. A signed-in user can also review a proposed action before Ring uses a connected Google Workspace account.
 
+## Search and usage
+
+Ring ranks authorized memory candidates and selected Drive passages with BM25 and cosine similarity. Reciprocal rank fusion combines the two lists. Exact identifiers narrow the result set and comparison queries can use more evidence within the caller's cap. Developer, business and HR vocabulary expansion is query-specific. Whole-document summaries still read all selected passages.
+
+Drive uses LangChain recursive splitting at 800 tokens with up to 100 tokens of overlap. Chat uses source-preserving recursive boundaries at 900 characters with up to 100 characters of overlap. Every fifth eligible passage can use a batch of Gemini embeddings to choose a topic boundary. Short text and embedding failures use the recursive path. Refresh an existing Drive source to apply new boundaries.
+
+Run the backend migrations including 009_usage.sql before deploying. Set USAGE_OWNER_ID to the account UUID that owns the provider key. The Cloud Run workflow reads it from a GitHub Actions repository variable of the same name. Leave it unset to hide organization quotas from everyone. DAILY_TOKEN_WARNING optionally sets a UTC daily chat target. Warnings start at 80% and never block requests.
+
+Open /dashboard/usage for personal history starting at deployment. One chat request groups model calls made during one Ring request. A session ends after 30 idle minutes. Counts reflect provider-reported tokens, with missing usage flagged. List-price estimates exclude other services, free allowances and discounts. Only the configured owner sees shared Groq tokens per minute and requests per day, as observed on recent provider responses. Countdown expiry requires another response to confirm capacity. No daily token balance is inferred from those headers.
+
 ## Portfolio demo
 
 Deploy **frontend** as a Next.js project on Vercel and share **/demo**. No environment variables, database, microphone, OAuth client, billing account or API key are required for the typed walkthrough. The page is prerendered. It asks for an email subject, recipient and body, then previews a draft. Replies are scripted. Confirmation keeps the sample in component state until navigation or reload. No mail is sent. Use fictional details. Optional browser speech can use an online recognition provider.

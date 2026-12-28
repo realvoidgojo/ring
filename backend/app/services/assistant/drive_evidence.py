@@ -21,6 +21,7 @@ from app.services.assistant.planning import PERSONAL
 from app.services.db import DatabaseService as DB
 from app.services.drive_indexing import token_count
 from app.services.embeddings import embed_text
+from app.services.retrieval import hybrid
 
 logger = logging.getLogger("ring.drive_evidence")
 
@@ -61,16 +62,19 @@ class DriveRetriever(BaseRetriever):
             if {r["document_id"] for r in rows} != {str(i) for i in self.ids}:
                 raise HTTPException(409, "A source is incomplete. Refresh your sources and retry.")
         else:
-            vector = embed_text(query)
-            if len(vector) != 768 or not all(math.isfinite(v) for v in vector) or not any(vector):
-                raise ValueError("Invalid query embedding")
-            args.update(vector=json.dumps(vector), threshold=settings.drive_min_similarity)
+            try:
+                vector = embed_text(query)
+                if len(vector) != 768 or not all(math.isfinite(v) for v in vector) or not any(vector):
+                    raise ValueError("Invalid query embedding")
+                args["vector"] = json.dumps(vector)
+            except Exception:
+                args["vector"] = None
+            # Selected sources already have page, token and chunk caps.
             rows = DB.query(
-                "SELECT " + _FIELDS + _SCOPE + """
-                AND 1 - (k.embedding <=> %(vector)s::vector) >= %(threshold)s
-                ORDER BY k.embedding <=> %(vector)s::vector, s.position, k.chunk_number LIMIT 6
-                """, args,
+                "SELECT " + _FIELDS + ", coalesce(1-(k.embedding <=> %(vector)s::vector),0) AS similarity"
+                + _SCOPE + " ORDER BY s.position, k.chunk_number", args,
             )
+            rows = hybrid(query, rows, [r["content"] for r in rows], settings.drive_min_similarity, 12)
         return [Document(page_content=row.pop("content"), metadata=row) for row in rows]
 
 

@@ -81,7 +81,17 @@ jobs:
         uses: google-github-actions/setup-gcloud@v2
 
       - name: Deploy backend to Cloud Run
+        env:
+          USAGE_OWNER_ID: ${{ vars.USAGE_OWNER_ID }}
+          DAILY_TOKEN_WARNING: ${{ vars.DAILY_TOKEN_WARNING }}
         run: |
+          USAGE_ENV=""
+          if [[ "$USAGE_OWNER_ID" =~ ^[a-f0-9-]{36}$ ]]; then
+            USAGE_ENV=",USAGE_OWNER_ID=$USAGE_OWNER_ID"
+          fi
+          if [[ "$DAILY_TOKEN_WARNING" =~ ^[1-9][0-9]*$ ]]; then
+            USAGE_ENV="$USAGE_ENV,DAILY_TOKEN_WARNING=$DAILY_TOKEN_WARNING"
+          fi
           SECRETS="DATABASE_URL=ring-database-url:latest,AUTH_SECRET=ring-auth-secret:latest"
           for pair in \
             "TOKEN_ENCRYPTION_KEY=ring-token-encryption-key" \
@@ -112,5 +122,5 @@ jobs:
             --concurrency 10 \
             --timeout 120 \
             --cpu-throttling \
-            --set-env-vars "FRONTEND_ORIGIN=${{ vars.FRONTEND_ORIGIN }},GOOGLE_LOGIN_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/auth/callback,GOOGLE_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/connect/google" \
+            --set-env-vars "FRONTEND_ORIGIN=${{ vars.FRONTEND_ORIGIN }},GOOGLE_LOGIN_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/auth/callback,GOOGLE_REDIRECT_URI=${{ vars.FRONTEND_ORIGIN }}/connect/google$USAGE_ENV" \
             --set-secrets "$SECRETS"

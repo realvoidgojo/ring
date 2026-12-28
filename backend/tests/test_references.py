@@ -54,7 +54,7 @@ def test_keyword_fallback():
     with patch.object(assistant, "embed_text", side_effect=RuntimeError), patch.object(DB, "query", return_value=[row, row]) as query:
         result = assistant.execute(assistant.GoogleService(uid), "memory_search", {"query": "Bluebird"})
         assert len(result) == 1
-        assert query.call_args.args[1] == (str(uid), str(uid), str(uid), None, "Bluebird", 15)
+        assert query.call_args.args[1] == (str(uid), str(uid), str(uid), None, ["bluebird"], 80)
 
 
 @pytest.mark.parametrize("request_text", ["Read email second", "read email about Proposal", "Read email reference: bb"])

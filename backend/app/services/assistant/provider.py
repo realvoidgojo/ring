@@ -7,6 +7,7 @@ from typing import Any, AsyncIterator
 
 from groq import RateLimitError
 
+from app.services.usage import metered
 from app.core.config import settings
 from app.services.assistant.registry import (
     ToolValidationError,
@@ -245,12 +246,12 @@ class GroqAssistantAdapter:
             options["stream"] = True
         create = self._get_client().chat.completions.create
         try:
-            return await create(model=self._model, **options)
+            return await metered(create, "chat", model=self._model, **options)
         except RateLimitError:
             # Only switch before any output or tool execution. Never replay a partial stream.
             if self._model != settings.reasoning_llm_model or self._model == settings.fast_llm_model:
                 raise
-            return await create(model=settings.fast_llm_model, **options)
+            return await metered(create, "chat", model=settings.fast_llm_model, **options)
 
     async def complete_turn(self, messages: list[dict[str, Any]]) -> ProviderTurn:
         response = await self._request(messages)
