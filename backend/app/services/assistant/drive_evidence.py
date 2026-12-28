@@ -79,10 +79,16 @@ class DriveRetriever(BaseRetriever):
 
 
 def source_query(message, history):
-    previous = [line[5:] for line in history if line.startswith("You: ")]
-    if previous and (FOLLOW_UP.search(message) or len(message.split()) <= 4):
-        return "\n".join(previous[-2:])[-1000:] + "\n" + message
-    return message
+    clean_message = re.sub(r"[^\s,;<>@\"']+@[^\s,;<>@\"']+\.[^\s,;<>@\"']+", "", message).strip() or message
+    previous = [
+        line[5:]
+        for line in history
+        if line.startswith("You: ")
+        and not re.fullmatch(r"[^\s,;<>@]+@[^\s,;<>@]+\.[^\s,;<>@]+", line[5:].strip())
+    ]
+    if previous and FOLLOW_UP.search(clean_message):
+        return "\n".join(previous[-3:])[-1000:] + "\n" + clean_message
+    return clean_message
 
 
 def requested_action(message):
@@ -260,7 +266,7 @@ class Evidence:
                     "invalid_citations_dropped": invalid_count,
                 },
             )
-        if not refs or not MARKER.sub("", reply).strip():
+        if not MARKER.sub("", reply).strip() or (invalid_count > 0 and not refs):
             return {"reply": NO_EVIDENCE, "citations": []}
         if self.whole and {r["document_id"] for r in refs} != {row["id"] for row in self.selected}:
             return {"reply": "I couldn’t verify a summary covering every selected source. Try again or select fewer files.",

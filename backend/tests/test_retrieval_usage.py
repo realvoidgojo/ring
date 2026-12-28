@@ -25,6 +25,7 @@ def test_mixed_retrieval_and_dynamic_count():
     rows = [dict(id=i, similarity=.2 if i == 0 else .8) for i in range(11)]
     hits = hybrid("ABC-123", rows, passages, .5, 12)
     assert len(hits) == 3 and hits[0]["id"] == 0
+    assert len(hybrid("compose email about engineering memo ABC-123", rows, passages, .5, 12)) == 6
     assert len(hybrid("compare engineering", rows, passages, .5, 12)) == 10
 
 

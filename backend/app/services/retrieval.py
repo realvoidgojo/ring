@@ -60,7 +60,7 @@ def hybrid(query, rows, passages, threshold, limit):
                 ranking[idx] += 1 / (20 + rank)
     broad = re.search(r"\b(compare|differences|across|summary|summarize|trends|all)\b", query, re.I)
     exact = re.search(r"\b[\w.-]*\d[\w.-]*\b|\".+\"", query)
-    cap = min(limit, 12 if broad else 3 if exact else 6)
+    cap = min(limit, 12 if broad else 3 if (exact and len(words(query)) <= 4) else 6)
     selected, seen = [], set()
     for i in sorted(ranking, key=lambda i: (-ranking[i], -lexical[i], -similarities[i])):
         key = " ".join(passages[i].casefold().split())
