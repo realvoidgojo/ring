@@ -6,11 +6,14 @@ import { Montserrat } from "next/font/google";
 const montserrat = Montserrat({ subsets: ["latin"], variable: "--font-montserrat" });
 
 export const metadata: Metadata = {
-  title: "Ring AI",
+  title: "Ring",
   description: "Voice-first neural agent for knowledge and workflow.",
   icons: {
     icon: "/favicon.ico",
     apple: "/apple-touch-icon.png",
+  },
+  other: {
+    "darkreader-lock": "",
   },
 };
 

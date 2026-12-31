@@ -3,13 +3,13 @@
 import Image from "next/image";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import dynamic from "next/dynamic";
-
-
+import HeroDitherBg from "@/components/landing/HeroDitherBg";
 
 export default function Hero() {
   return (
     <section className="relative min-h-screen flex flex-col items-center justify-center pt-20 bg-black overflow-hidden">
+      <HeroDitherBg />
+
       {/* Top Content: Headline & Subheadline */}
       <div className="container mx-auto px-6 text-center z-20 mb-4">
         <motion.h1
@@ -66,53 +66,41 @@ export default function Hero() {
       </div>
 
       {/* Visual Section: Panoramic Edge-to-Edge Trio */}
-      <div className="relative w-full h-[400px] z-10 overflow-visible" style={{ marginTop: '-280px' }}>
-
-        {/* Removed Central Ring Asset */}
-
+      <div className="relative w-full h-[400px] z-10 overflow-visible" style={{ marginTop: "-280px" }}>
         {/* Robot Hand */}
-        <motion.div 
+        <motion.div
           initial={{ x: -100, opacity: 0 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 1.2, delay: 0.6 }}
           className="absolute top-[35%] -translate-y-1/4 left-0 w-[42%] md:w-[45%] lg:w-[46%] h-full"
         >
-           <Image
+          <Image
             src="/robot_hand_left.png"
             alt="Robot hand"
             fill
             className="object-contain object-left scale-75 origin-left"
             priority
-           />
+          />
         </motion.div>
         {/* Human Hand */}
-        <motion.div 
+        <motion.div
           initial={{ x: 100, opacity: 0 }}
           animate={{ x: 0, opacity: 1 }}
           transition={{ duration: 1.2, delay: 0.6 }}
           className="absolute top-[35%] -translate-y-1/4 right-0 w-[42%] md:w-[45%] lg:w-[46%] h-full"
         >
-           <Image
+          <Image
             src="/human_hand_right.png"
             alt="Human hand"
             fill
             className="object-contain object-right scale-100 origin-right"
             priority
-           />
+          />
         </motion.div>
-
       </div>
 
       {/* Background Ambience */}
       <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-full h-[50vh] bg-gradient-to-t from-ring-green/5 to-transparent pointer-events-none" />
-
-      <div className="absolute bottom-10 left-0 right-0 flex justify-center px-10 items-center text-[10px] uppercase tracking-widest text-white/20 font-bold gap-8">
-        <span>No credit card required</span>
-        <span className="w-1 h-1 bg-white/10 rounded-full" />
-        <span>Privacy-first</span>
-        <span className="w-1 h-1 bg-white/10 rounded-full" />
-        <span>Voice-native</span>
-      </div>
     </section>
   );
 }

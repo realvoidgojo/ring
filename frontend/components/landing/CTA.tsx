@@ -1,50 +1,41 @@
 "use client";
 
-import { motion } from "framer-motion";
-import { ArrowRight, Mic } from "lucide-react";
 import Link from "next/link";
+
+const GITHUB_URL = "https://github.com/realvoidgojo/ring";
 
 export default function CTA() {
   return (
-    <section className="py-40 bg-black relative overflow-hidden">
-      {/* Background Glow */}
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[1000px] h-[1000px] bg-ring-green/10 blur-[150px] rounded-full pointer-events-none" />
+    <section className="py-28 sm:py-36 bg-black border-t border-white/[0.06]">
+      <div className="max-w-3xl mx-auto px-6 text-center">
+        <h2 className="text-3xl sm:text-5xl font-bold text-white tracking-tight mb-5">
+          Never lose the thread.
+        </h2>
+        <p className="text-sm sm:text-base text-white/55 font-mono max-w-xl mx-auto mb-10 leading-relaxed">
+          Start with your Google Workspace memory co-pilot, test the scripted demo, or inspect the source on GitHub.
+        </p>
 
-      <div className="container mx-auto px-6 relative z-10">
-        <div className="max-w-4xl mx-auto text-center">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            whileInView={{ opacity: 1, scale: 1 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.8 }}
-            className="p-16 rounded-[3rem] border border-white/10 bg-white/[0.02] backdrop-blur-xl"
+        <div className="flex flex-wrap items-center justify-center gap-4">
+          <Link
+            href="/login"
+            className="px-8 py-3.5 rounded-full bg-ring-green text-black text-xs font-bold uppercase tracking-[0.18em] hover:brightness-110 transition-all"
           >
-            <h2 className="text-4xl md:text-6xl font-bold text-white mb-8 tracking-tight leading-tight">
-              Ready to Never Forget <br /> Context Again?
-            </h2>
-            <p className="text-xl text-white/50 mb-12 max-w-2xl mx-auto font-mono tracking-tight">
-              Join early users who are reclaiming 23 minutes of their day with their memory co-pilot.
-            </p>
-            
-            <div className="flex flex-col items-center gap-8">
-              <Link
-                href="/login"
-                className="group relative px-10 py-5 bg-ring-green text-black font-bold rounded-full overflow-hidden transition-all hover:shadow-[0_0_50px_rgba(0,178,156,0.5)] active:scale-95"
-              >
-                <span className="relative z-10 flex items-center gap-3 text-lg uppercase tracking-widest">
-                  Start Free Now
-                </span>
-              </Link>
-              
-              <div className="flex items-center gap-6 text-[10px] font-bold text-white/20 uppercase tracking-[0.3em]">
-                <span>No credit card</span>
-                <span className="w-1 h-1 bg-white/10 rounded-full" />
-                <span>No setup</span>
-                <span className="w-1 h-1 bg-white/10 rounded-full" />
-                <span>Just voice</span>
-              </div>
-            </div>
-          </motion.div>
+            Get Started
+          </Link>
+          <Link
+            href="/demo"
+            className="px-7 py-3.5 rounded-full border border-white/15 text-xs font-mono uppercase tracking-[0.16em] text-white/80 hover:text-white hover:border-white/35 transition-all"
+          >
+            Try Demo
+          </Link>
+          <a
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-7 py-3.5 rounded-full border border-white/15 text-xs font-mono uppercase tracking-[0.16em] text-white/80 hover:text-white hover:border-white/35 transition-all"
+          >
+            GitHub
+          </a>
         </div>
       </div>
     </section>

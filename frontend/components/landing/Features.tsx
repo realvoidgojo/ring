@@ -1,143 +1,141 @@
 "use client";
 
-import { motion } from "framer-motion";
-import { Calendar, CheckCircle, Clock, ChevronRight, Share2, Layers } from "lucide-react";
+const decayStages = [
+  { label: "Fresh", window: "Today", weight: "1.00x", barClass: "w-full bg-ring-green" },
+  { label: "Recent", window: "7 days", weight: "0.78x", barClass: "w-4/5 bg-ring-green/70" },
+  { label: "Aging", window: "30 days", weight: "0.42x", barClass: "w-2/5 bg-ring-green/40" },
+  { label: "Archived", window: "90+ days", weight: "0.15x", barClass: "w-1/6 bg-white/25" },
+];
 
 export default function Features() {
   return (
-    <section className="py-32 bg-black overflow-hidden">
-      <div className="container mx-auto px-6">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.8 }}
-          className="text-center mb-24"
-        >
-          <h2 className="text-xs font-bold tracking-[0.5em] text-ring-green uppercase mb-6">Capabilities</h2>
-          <h3 className="text-3xl md:text-5xl font-bold text-white tracking-tight">Engineered for Recall</h3>
-        </motion.div>
+    <section className="py-24 sm:py-32 bg-black border-t border-white/[0.06]">
+      <div className="max-w-5xl mx-auto px-6">
+        <div className="max-w-2xl mb-20">
+          <p className="text-xs font-mono uppercase tracking-[0.28em] text-ring-green mb-4">
+            Capabilities
+          </p>
+          <h2 className="text-3xl md:text-5xl font-bold text-white tracking-tight">
+            Engineered for Recall
+          </h2>
+        </div>
 
-        <div className="space-y-40">
-          {/* Feature 1 */}
-          <div className="flex flex-col md:flex-row items-center gap-20">
-            <div className="flex-1 space-y-8">
-              <h4 className="text-2xl font-bold text-white tracking-tight">Pre-Call Context Brief</h4>
-              <p className="text-white/50 leading-relaxed text-lg max-w-lg">
-                Receive a proactive intelligence brief before every meeting. Ring synthesizes past decisions and open commitments so you walk in fully prepared.
+        <div className="space-y-24">
+          {/* Feature 1: Temporal Memory */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-10 items-center">
+            <div className="md:col-span-6 space-y-5">
+              <p className="text-xs font-mono uppercase tracking-[0.22em] text-ring-green">
+                Temporal Memory
               </p>
-              <ul className="space-y-4">
-                {["Past decisions surfaced", "Open asks highlighted", "Key stakeholders identified"].map((item, i) => (
-                  <li key={i} className="flex items-center gap-3 text-sm text-white/70">
-                    {item}
+              <h3 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
+                Context ranked by meaning and time.
+              </h3>
+              <p className="text-white/60 leading-relaxed text-sm sm:text-base">
+                Ring ranks memory candidates and selected Drive passages using BM25 plus 768-dimensional pgvector cosine similarity via Reciprocal Rank Fusion. Fresh context carries higher priority while older details recede naturally instead of cluttering today&apos;s recall.
+              </p>
+              <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-mono text-white/55">
+                <span className="px-2.5 py-1 rounded border border-white/[0.08] bg-ringcard">
+                  BM25 + pgvector RRF
+                </span>
+                <span className="px-2.5 py-1 rounded border border-white/[0.08] bg-ringcard">
+                  Time-decay weighting
+                </span>
+                <span className="px-2.5 py-1 rounded border border-white/[0.08] bg-ringcard">
+                  Persona &amp; memory graph
+                </span>
+              </div>
+            </div>
+
+            <div className="md:col-span-6">
+              <div className="rounded-xl bg-ringcard border border-white/[0.08] p-6 space-y-4">
+                <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-white/40 border-b border-white/[0.06] pb-3">
+                  <span>Temporal Decay Index</span>
+                  <span>RRF Score Weight</span>
+                </div>
+                <div className="space-y-3.5">
+                  {decayStages.map((stage) => (
+                    <div key={stage.label} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-mono">
+                        <span className="text-white/85">
+                          {stage.label} <span className="text-white/35">· {stage.window}</span>
+                        </span>
+                        <span className="text-ring-green">{stage.weight}</span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
+                        <div className={`h-full rounded-full ${stage.barClass}`} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Feature 2: Pre-Call Context Brief */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-10 items-center">
+            <div className="md:col-span-6 md:order-2 space-y-5">
+              <p className="text-xs font-mono uppercase tracking-[0.22em] text-ring-green">
+                Pre-Call Context Brief
+              </p>
+              <h3 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
+                Walk into every meeting briefed.
+              </h3>
+              <p className="text-white/60 leading-relaxed text-sm sm:text-base">
+                Before a call starts, Ring pulls together past decisions, open email asks, and Drive references tied to the attendees so you never spend the first ten minutes catching up.
+              </p>
+            </div>
+
+            <div className="md:col-span-6 md:order-1">
+              <div className="rounded-xl bg-ringcard border border-white/[0.08] p-6 space-y-4">
+                <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
+                  <span className="text-xs font-mono uppercase tracking-wider text-ring-green">
+                    3:00 PM · Architecture Sync
+                  </span>
+                  <span className="text-[11px] font-mono text-white/40">10m before</span>
+                </div>
+                <ul className="space-y-2.5 text-sm text-white/75">
+                  <li className="flex items-start gap-2.5">
+                    <span className="text-ring-green font-mono text-xs mt-0.5">01</span>
+                    <span>Last decision: pgvector HNSW index enabled on memory_vectors.</span>
                   </li>
-                ))}
-              </ul>
-            </div>
-            <div className="flex-1 w-full max-w-xl">
-              <motion.div 
-                whileHover={{ y: -5 }}
-                className="bg-ringcard border border-ringborder rounded-2xl p-6 shadow-2xl relative overflow-hidden"
-              >
-                <div className="flex items-center gap-2 mb-6 border-b border-white/5 pb-4">
-                  <div className="w-3 h-3 rounded-full bg-red-500/20" />
-                  <div className="w-3 h-3 rounded-full bg-yellow-500/20" />
-                  <div className="w-3 h-3 rounded-full bg-green-500/20" />
-                  <div className="ml-4 text-[10px] font-mono text-white/20 uppercase tracking-widest">Notification Engine</div>
-                </div>
-                <div className="bg-ring-green/10 border border-ring-green/30 p-6 rounded-xl mb-6">
-                  <div className="flex items-center justify-between mb-4">
-                    <span className="text-xs font-bold text-ring-green uppercase tracking-wider">Brief ready for Board Sync</span>
-                    <span className="text-[10px] text-white/30">10m before</span>
-                  </div>
-                  <div className="space-y-3">
-                    <div className="h-2 w-3/4 bg-white/10 rounded" />
-                    <div className="h-2 w-full bg-white/10 rounded" />
-                    <div className="h-2 w-1/2 bg-white/10 rounded" />
-                  </div>
-                </div>
-                <div className="space-y-4 opacity-40">
-                  <div className="flex gap-4">
-                    <div className="w-10 h-10 rounded bg-white/5 shrink-0" />
-                    <div className="space-y-2 w-full">
-                      <div className="h-2 w-1/4 bg-white/10 rounded" />
-                      <div className="h-2 w-full bg-white/10 rounded" />
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
+                  <li className="flex items-start gap-2.5">
+                    <span className="text-ring-green font-mono text-xs mt-0.5">02</span>
+                    <span>Open ask from Alex: confirm Drive-only OAuth scopes.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <span className="text-ring-green font-mono text-xs mt-0.5">03</span>
+                    <span>Cited doc: Q4_Strategy.pptx (Slide 4).</span>
+                  </li>
+                </ul>
+              </div>
             </div>
           </div>
 
-          {/* Feature 2 */}
-          <div className="flex flex-col md:flex-row-reverse items-center gap-20">
-            <div className="flex-1 space-y-8">
-              <h4 className="text-2xl font-bold text-white tracking-tight">Decision Replay</h4>
-              <p className="text-white/50 leading-relaxed text-lg max-w-lg">
-                Visualise the evolution of a project. Jump back to specific milestones and hear the exact reasoning that led to major architectural decisions.
+          {/* Feature 3: Decision Replay */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-10 items-center">
+            <div className="md:col-span-6 space-y-5">
+              <p className="text-xs font-mono uppercase tracking-[0.22em] text-ring-green">
+                Decision Replay
               </p>
-              <div className="p-6 bg-ringcard border border-ringborder rounded-xl">
-                <p className="text-sm italic text-white/60 mb-4 font-mono leading-relaxed">
-                  &ldquo;We&apos;re going with Vendor A because their API supports the temporal indexing we need for the Q3 roadmap.&rdquo;
-                </p>
-                <div className="text-[10px] font-bold text-ring-green uppercase tracking-widest">Decided: April 12, 2026</div>
-              </div>
+              <h3 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
+                Trace why a decision was made.
+              </h3>
+              <p className="text-white/60 leading-relaxed text-sm sm:text-base">
+                Jump back to the exact conversation or document chunk behind a milestone—plus review every proposed Workspace mutation on an explicit confirmation card before it runs.
+              </p>
             </div>
-            <div className="flex-1 w-full max-w-xl">
-              <motion.div 
-                whileHover={{ y: -5 }}
-                className="bg-ringcard border border-ringborder rounded-2xl p-8 shadow-2xl"
-              >
-                <div className="text-xs font-bold text-white/30 uppercase tracking-[0.2em] mb-8">Timeline Visualization</div>
-                <div className="relative h-2 bg-white/5 rounded-full mb-12">
-                  <div className="absolute left-0 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-white/20 border-4 border-black" />
-                  <div className="absolute left-1/4 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-ring-green border-4 border-black shadow-[0_0_15px_rgba(0,178,156,0.5)]" />
-                  <div className="absolute left-2/4 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-white/20 border-4 border-black" />
-                  <div className="absolute left-3/4 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-white/20 border-4 border-black" />
-                </div>
-                <div className="bg-white/5 p-4 rounded-lg border border-white/10">
-                  <h5 className="text-xs font-bold text-white mb-2">Approved Vendor Option A</h5>
-                  <p className="text-[10px] text-white/40 leading-relaxed">Milestone reached after 4 stakeholders agreed on temporal indexing requirements.</p>
-                </div>
-              </motion.div>
-            </div>
-          </div>
 
-          {/* Feature 3 */}
-          <div className="flex flex-col md:flex-row items-center gap-20">
-            <div className="flex-1 space-y-8">
-              <h4 className="text-2xl font-bold text-white tracking-tight">Temporal Memory</h4>
-              <p className="text-white/50 leading-relaxed text-lg max-w-lg">
-                Our neural graph understands the decay of information. Fresh context glows with priority, while stale data naturally recedes, matching human cognition.
-              </p>
-              <div className="flex gap-4 flex-wrap">
-                {[
-                  { label: "Fresh", color: "bg-ring-green" },
-                  { label: "Recent", color: "bg-ring-green/60" },
-                  { label: "Stale", color: "bg-ring-green/30" },
-                  { label: "Old", color: "bg-white/10" },
-                ].map((tag, i) => (
-                  <div key={i} className="flex items-center gap-2 px-3 py-1 bg-white/5 rounded-full border border-white/5">
-                    <div className={`w-2 h-2 rounded-full ${tag.color}`} />
-                    <span className="text-[10px] font-bold text-white/40 uppercase tracking-widest">{tag.label}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="flex-1 w-full max-w-xl">
-              <div className="relative aspect-square flex items-center justify-center">
-                <div className="absolute w-full h-full bg-ring-green/5 blur-[100px] rounded-full" />
-                <div className="relative w-64 h-64 border-2 border-white/5 rounded-full flex items-center justify-center">
-                  <div className="w-48 h-48 border-2 border-white/10 rounded-full flex items-center justify-center">
-                    <div className="w-32 h-32 border-2 border-ring-green/40 rounded-full flex items-center justify-center shadow-[0_0_50px_rgba(0,178,156,0.2)]">
-                      <div className="w-16 h-16 bg-ring-green rounded-full shadow-[0_0_30px_rgba(0,178,156,0.5)] flex items-center justify-center">
-                    </div>
-                    </div>
-                  </div>
-                  {/* Floating dots */}
-                  <div className="absolute top-0 right-1/4 w-4 h-4 bg-ring-green rounded-full blur-[2px]" />
-                  <div className="absolute bottom-1/4 left-0 w-3 h-3 bg-ring-green/40 rounded-full blur-[1px]" />
-                  <div className="absolute top-1/2 left-0 w-2 h-2 bg-white/20 rounded-full" />
+            <div className="md:col-span-6">
+              <div className="rounded-xl bg-ringcard border border-white/[0.08] p-6 space-y-4">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-white/40">
+                  Recorded Decision · April 12, 2026
+                </div>
+                <blockquote className="text-sm font-mono text-white/80 leading-relaxed">
+                  &ldquo;Keep Drive parsing scoped to user-selected files and require one-time confirmation before sending mail.&rdquo;
+                </blockquote>
+                <div className="pt-2 flex items-center justify-between text-xs font-mono text-white/45 border-t border-white/[0.06]">
+                  <span>Source: Engineering Sync</span>
+                  <span className="text-ring-green">Verified in memory</span>
                 </div>
               </div>
             </div>

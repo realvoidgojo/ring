@@ -2,20 +2,35 @@
 
 import Link from "next/link";
 
+const GITHUB_URL = "https://github.com/realvoidgojo/ring";
+
 export default function Navbar() {
   return (
-    <nav className="fixed top-0 left-0 right-0 z-50 bg-black/50 backdrop-blur-md">
-      <div className="container mx-auto px-6 py-6 flex items-center justify-between">
-        <div className="text-2xl font-bold text-white tracking-tight">
-          Ring
-        </div>
-        
-        <Link
-          href="/login"
-          className="px-6 py-2 rounded-full border border-ring-green text-sm font-medium text-ring-green hover:bg-ring-green hover:text-black transition-all duration-300"
-        >
-          Get Started
+    <nav className="fixed top-0 left-0 right-0 z-50 bg-black/75 backdrop-blur-md border-b border-white/[0.06]">
+      <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
+        <Link href="/" className="flex items-center gap-2 text-xl font-bold text-white tracking-tight">
+          <span>Ring</span>
+          <span className="px-1.5 py-[3px] text-[9px] leading-none font-mono font-medium uppercase tracking-[0.14em] rounded-[4px] border border-white/[0.12] bg-white/[0.04] text-white/55">
+            Beta
+          </span>
         </Link>
+
+        <div className="flex items-center gap-6">
+          <a
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs font-mono uppercase tracking-wider text-white/60 hover:text-white transition-colors"
+          >
+            GitHub
+          </a>
+          <Link
+            href="/login"
+            className="px-5 py-2 rounded-full border border-ring-green text-sm font-medium text-ring-green hover:bg-ring-green hover:text-black transition-all duration-300"
+          >
+            Get Started
+          </Link>
+        </div>
       </div>
     </nav>
   );
