@@ -15,10 +15,10 @@ import {
 import {
   AlertCircle,
   Calendar,
-  CheckCircle2,
-  Cloud,
+  Check,
+  ChevronDown,
+  Circle,
   GripVertical,
-  ListFilter,
   Pencil,
   Plus,
   RefreshCw,
@@ -46,17 +46,17 @@ const columns: Array<{ key: Task["status"]; label: string }> = [
   { key: "done", label: "Done" },
 ];
 
-type DueFilter = "all" | "today" | "upcoming" | "completed";
+type DueFilter = "all" | "today" | "upcoming";
 
 function formatRelativeSync(iso: string | null | undefined): string {
   if (!iso) return "Not synced yet";
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return "Synced";
   const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  if (diffSec < 45) return "Last synced just now";
-  if (diffSec < 3600) return `Last synced ${Math.floor(diffSec / 60)}m ago`;
-  if (diffSec < 86400) return `Last synced ${Math.floor(diffSec / 3600)}h ago`;
-  return `Last synced ${new Date(ms).toLocaleDateString()}`;
+  if (diffSec < 45) return "Synced just now";
+  if (diffSec < 3600) return `Synced ${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `Synced ${Math.floor(diffSec / 3600)}h ago`;
+  return `Synced ${new Date(ms).toLocaleDateString()}`;
 }
 
 function localTodayIso(): string {
@@ -68,6 +68,7 @@ function localTodayIso(): string {
 }
 
 export function TaskKanban({
+  title = "Tasks",
   initialTasks,
   tasksEnabled = false,
   initialLists = [],
@@ -75,6 +76,7 @@ export function TaskKanban({
   initialSyncError = null,
   onRefreshTasks,
 }: {
+  title?: string;
   initialTasks: Task[];
   tasksEnabled?: boolean;
   initialLists?: GoogleTaskList[];
@@ -93,7 +95,7 @@ export function TaskKanban({
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(initialLastSyncedAt);
   const [syncError, setSyncError] = useState<string | null>(initialSyncError);
 
-  const [listsOpen, setListsOpen] = useState(false);
+  const [listMenuOpen, setListMenuOpen] = useState(false);
   const [newListName, setNewListName] = useState("");
   const [creatingList, setCreatingList] = useState(false);
 
@@ -109,6 +111,7 @@ export function TaskKanban({
   const [formError, setFormError] = useState("");
 
   const lastAutoSyncRef = useRef<number>(0);
+  const listMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setTasks(initialTasks);
@@ -125,6 +128,17 @@ export function TaskKanban({
   useEffect(() => {
     setSyncError(initialSyncError);
   }, [initialSyncError]);
+
+  useEffect(() => {
+    if (!listMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (listMenuRef.current && !listMenuRef.current.contains(e.target as Node)) {
+        setListMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [listMenuOpen]);
 
   const handleSync = useCallback(
     async (silent = false) => {
@@ -155,7 +169,6 @@ export function TaskKanban({
     [tasksEnabled]
   );
 
-  // Sync on return to tab/app & on action completion (no polling)
   useEffect(() => {
     if (!tasksEnabled) return;
     const onFocusOrVisible = () => {
@@ -188,20 +201,15 @@ export function TaskKanban({
 
   const todayIso = localTodayIso();
 
+  const selectedLists = useMemo(() => lists.filter((l) => l.selected), [lists]);
+  const showListNameOnCards = selectedLists.length > 1 && listFilter === "all";
+
   const filteredTasks = useMemo(() => {
     return tasks.filter((t) => {
       if (listFilter === "local" && t.google_tasklist_id) return false;
       if (listFilter !== "all" && listFilter !== "local" && t.google_tasklist_id !== listFilter) return false;
-
-      if (dueFilter === "today") {
-        return t.status !== "done" && t.due_date === todayIso;
-      }
-      if (dueFilter === "upcoming") {
-        return t.status !== "done" && Boolean(t.due_date && t.due_date >= todayIso);
-      }
-      if (dueFilter === "completed") {
-        return t.status === "done";
-      }
+      if (dueFilter === "today") return t.status !== "done" && t.due_date === todayIso;
+      if (dueFilter === "upcoming") return t.status !== "done" && Boolean(t.due_date && t.due_date >= todayIso);
       return true;
     });
   }, [dueFilter, listFilter, tasks, todayIso]);
@@ -221,6 +229,14 @@ export function TaskKanban({
     [filteredTasks]
   );
 
+  const activeListLabel = useMemo(() => {
+    if (listFilter === "local") return "Local only";
+    if (listFilter === "all") {
+      return selectedLists.length === 1 ? selectedLists[0].title : "All lists";
+    }
+    return lists.find((l) => l.id === listFilter)?.title || "All lists";
+  }, [listFilter, lists, selectedLists]);
+
   const openAddModal = () => {
     setEditingTask(null);
     setFormTitle("");
@@ -228,7 +244,7 @@ export function TaskKanban({
     setFormDueDate("");
     setFormPriority("medium");
     setFormStatus("todo");
-    const defaultList = lists.find((l) => l.is_default) || lists.find((l) => l.selected) || lists[0];
+    const defaultList = lists.find((l) => l.is_default) || selectedLists[0] || lists[0];
     setFormListId(listFilter !== "all" && listFilter !== "local" ? listFilter : defaultList?.id || "");
     setFormError("");
     setModalOpen(true);
@@ -248,8 +264,8 @@ export function TaskKanban({
 
   const saveTaskModal = async (e: React.FormEvent) => {
     e.preventDefault();
-    const title = formTitle.trim();
-    if (!title) {
+    const cleanTitle = formTitle.trim();
+    if (!cleanTitle) {
       setFormError("Task title is required.");
       return;
     }
@@ -264,7 +280,7 @@ export function TaskKanban({
               t.id === editingTask.id
                 ? {
                     ...t,
-                    title,
+                    title: cleanTitle,
                     description: formDescription.trim() || null,
                     due_date: formDueDate || null,
                     priority: formPriority,
@@ -278,7 +294,7 @@ export function TaskKanban({
         }
         const userId = (await getRealUserId()) || MOCK_USER_ID;
         const payload: Partial<Task> & { clear_due_date?: boolean } = {
-          title,
+          title: cleanTitle,
           description: formDescription.trim(),
           priority: formPriority,
           status: formStatus,
@@ -298,7 +314,7 @@ export function TaskKanban({
         if (demo) {
           const demoTask: Task = {
             id: `demo-${Date.now()}`,
-            title,
+            title: cleanTitle,
             description: formDescription.trim() || null,
             due_date: formDueDate || null,
             priority: formPriority,
@@ -311,7 +327,7 @@ export function TaskKanban({
         }
         const userId = (await getRealUserId()) || MOCK_USER_ID;
         const created = await createTask(userId, {
-          title,
+          title: cleanTitle,
           description: formDescription.trim() || undefined,
           due_date: formDueDate || undefined,
           priority: formPriority,
@@ -388,13 +404,16 @@ export function TaskKanban({
   };
 
   const handleToggleSelectedList = async (listId: string) => {
-    const currentSelected = lists.filter((l) => l.selected).map((l) => l.id);
+    const currentSelected = selectedLists.map((l) => l.id);
     const nextSelected = currentSelected.includes(listId)
       ? currentSelected.filter((id) => id !== listId)
       : [...currentSelected, listId];
     try {
       const updated = await selectGoogleTaskLists(nextSelected);
       setLists(updated.lists);
+      if (listFilter === listId && !nextSelected.includes(listId)) {
+        setListFilter("all");
+      }
       await handleSync(false);
     } catch (err: any) {
       setSyncError(err?.detail || err?.message || "Could not update task lists.");
@@ -403,11 +422,11 @@ export function TaskKanban({
 
   const handleCreateList = async (e: React.FormEvent) => {
     e.preventDefault();
-    const title = newListName.trim();
-    if (!title || creatingList) return;
+    const listTitle = newListName.trim();
+    if (!listTitle || creatingList) return;
     setCreatingList(true);
     try {
-      const created = await createGoogleTaskList(title);
+      const created = await createGoogleTaskList(listTitle);
       setLists((prev) => [...prev, created]);
       setNewListName("");
     } catch (err: any) {
@@ -434,167 +453,186 @@ export function TaskKanban({
   const mobileTasks = filteredTasks.filter((t) => t.status === mobileTab);
 
   return (
-    <div className="space-y-5">
-      {/* Action & Filter Toolbar */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/50 p-3.5 md:p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            {tasksEnabled && (
-              <div className="relative">
-                <select
-                  aria-label="Filter by task list"
-                  value={listFilter}
-                  onChange={(e) => setListFilter(e.target.value)}
-                  className="rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs font-medium text-zinc-200 focus:border-ringaccent focus:outline-none"
-                >
-                  <option value="all">All lists</option>
-                  {lists
-                    .filter((l) => l.selected)
-                    .map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.title}
-                      </option>
-                    ))}
-                  {localOnlyCount > 0 && <option value="local">Local only ({localOnlyCount})</option>}
-                </select>
-              </div>
-            )}
-
-            <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-950 p-0.5">
-              {(
-                [
-                  { id: "all", label: "All" },
-                  { id: "today", label: "Today" },
-                  { id: "upcoming", label: "Upcoming" },
-                  { id: "completed", label: "Completed" },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setDueFilter(tab.id)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors duration-150 ${
-                    dueFilter === tab.id ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {tasksEnabled && (
+    <div className="space-y-6">
+      {/* Clean Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold tracking-tight text-white">{title}</h1>
+          <p className="text-xs text-zinc-500">
+            {tasksEnabled ? (
+              formatRelativeSync(lastSyncedAt)
+            ) : (
               <>
-                <button
-                  type="button"
-                  onClick={() => setListsOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 transition-colors"
-                >
-                  <ListFilter className="h-3.5 w-3.5" />
-                  Lists
-                </button>
-                <button
-                  type="button"
-                  disabled={syncing}
-                  onClick={() => void handleSync(false)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent transition-colors disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-                  {syncing ? "Syncing…" : "Sync"}
-                </button>
+                Stored locally ·{" "}
+                <Link href="/dashboard/apps" className="text-zinc-300 underline underline-offset-2 hover:text-white">
+                  Enable Google Tasks sync
+                </Link>
               </>
             )}
+          </p>
+        </div>
 
+        <div className="flex items-center gap-2">
+          {tasksEnabled && (
             <button
               type="button"
-              onClick={openAddModal}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-ringaccent px-3.5 py-1.5 text-xs font-semibold text-black hover:opacity-90 transition-opacity"
+              disabled={syncing}
+              onClick={() => void handleSync(false)}
+              aria-label="Sync Google Tasks"
+              title="Sync Google Tasks"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-800 px-3 text-xs font-medium text-zinc-300 hover:bg-zinc-800 hover:text-white transition-colors disabled:opacity-50"
             >
-              <Plus className="h-3.5 w-3.5" />
-              Add task
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+              <span className="hidden sm:inline">{syncing ? "Syncing" : "Sync"}</span>
             </button>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
-          {tasksEnabled ? (
-            <span className="inline-flex items-center gap-1.5">
-              <Cloud className="h-3.5 w-3.5 text-ringaccent" />
-              {formatRelativeSync(lastSyncedAt)}
-            </span>
-          ) : (
-            <span>
-              Local tasks only.{" "}
-              <Link href="/dashboard/apps" className="text-ringaccent underline underline-offset-2 hover:opacity-80">
-                Enable Google Tasks in Apps
-              </Link>{" "}
-              for two-way sync.
-            </span>
           )}
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-ringaccent px-3.5 text-xs font-semibold text-black hover:opacity-90 transition-opacity"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add task
+          </button>
+        </div>
+      </div>
+
+      {/* Minimal inline filters (no nested card chrome) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 text-xs">
+          {(
+            [
+              { id: "all", label: "All" },
+              { id: "today", label: "Today" },
+              { id: "upcoming", label: "Upcoming" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setDueFilter(tab.id)}
+              className={`rounded-lg px-2.5 py-1 font-medium transition-colors duration-150 ${
+                dueFilter === tab.id
+                  ? "bg-zinc-800 text-white"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
-        {listsOpen && tasksEnabled && (
-          <div className="border-t border-zinc-800 pt-3 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-zinc-300">Synced Google Task lists</span>
-              <button
-                type="button"
-                onClick={() => setListsOpen(false)}
-                className="text-xs text-zinc-400 hover:text-white"
-              >
-                Close
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {lists.map((l) => (
-                <label
-                  key={l.id}
-                  className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-200 cursor-pointer hover:border-zinc-700"
-                >
+        {tasksEnabled && (
+          <div className="relative" ref={listMenuRef}>
+            <button
+              type="button"
+              onClick={() => setListMenuOpen((v) => !v)}
+              aria-expanded={listMenuOpen}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-300 hover:border-zinc-700 hover:text-white transition-colors"
+            >
+              <span>{activeListLabel}</span>
+              <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+            </button>
+
+            {listMenuOpen && (
+              <div className="absolute right-0 z-30 mt-2 w-64 rounded-xl border border-zinc-800 bg-zinc-950 p-3 shadow-2xl space-y-3">
+                <div className="space-y-1">
+                  <p className="px-2 text-[11px] font-medium text-zinc-500">View</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setListFilter("all");
+                      setListMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs ${
+                      listFilter === "all" ? "bg-zinc-800 text-white" : "text-zinc-300 hover:bg-zinc-900"
+                    }`}
+                  >
+                    <span>All synced lists</span>
+                    {listFilter === "all" && <Check className="h-3.5 w-3.5 text-ringaccent" />}
+                  </button>
+                  {localOnlyCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setListFilter("local");
+                        setListMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs ${
+                        listFilter === "local" ? "bg-zinc-800 text-white" : "text-zinc-300 hover:bg-zinc-900"
+                      }`}
+                    >
+                      <span>Local only ({localOnlyCount})</span>
+                      {listFilter === "local" && <Check className="h-3.5 w-3.5 text-ringaccent" />}
+                    </button>
+                  )}
+                </div>
+
+                {lists.length > 0 && (
+                  <div className="border-t border-zinc-800 pt-2.5 space-y-1.5">
+                    <p className="px-2 text-[11px] font-medium text-zinc-500">Google lists</p>
+                    <div className="max-h-40 overflow-y-auto space-y-1">
+                      {lists.map((l) => (
+                        <div key={l.id} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-zinc-900">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setListFilter(l.id);
+                              setListMenuOpen(false);
+                            }}
+                            className={`flex-1 truncate text-left text-xs ${
+                              listFilter === l.id ? "text-white font-medium" : "text-zinc-300"
+                            }`}
+                          >
+                            {l.title}
+                          </button>
+                          <input
+                            type="checkbox"
+                            aria-label={`Sync ${l.title}`}
+                            checked={l.selected}
+                            onChange={() => void handleToggleSelectedList(l.id)}
+                            className="accent-ringaccent cursor-pointer"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <form onSubmit={handleCreateList} className="border-t border-zinc-800 pt-2.5 flex items-center gap-1.5">
                   <input
-                    type="checkbox"
-                    checked={l.selected}
-                    onChange={() => void handleToggleSelectedList(l.id)}
-                    className="accent-ringaccent"
+                    type="text"
+                    value={newListName}
+                    onChange={(e) => setNewListName(e.target.value)}
+                    placeholder="New list…"
+                    className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-white placeholder:text-zinc-500 focus:border-ringaccent focus:outline-none"
                   />
-                  <span>{l.title}</span>
-                  {l.is_default && <span className="text-[10px] text-ringaccent">(Default)</span>}
-                </label>
-              ))}
-            </div>
-            <form onSubmit={handleCreateList} className="flex items-center gap-2 max-w-sm">
-              <input
-                type="text"
-                value={newListName}
-                onChange={(e) => setNewListName(e.target.value)}
-                placeholder="New Google Task list…"
-                className="flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:border-ringaccent focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={creatingList || !newListName.trim()}
-                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
-              >
-                {creatingList ? "Adding…" : "Create list"}
-              </button>
-            </form>
+                  <button
+                    type="submit"
+                    disabled={creatingList || !newListName.trim()}
+                    className="rounded-lg bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-40"
+                  >
+                    Add
+                  </button>
+                </form>
+              </div>
+            )}
           </div>
         )}
       </div>
 
       {tasksEnabled && localOnlyCount > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 px-4 py-3 text-xs text-zinc-300">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/40 px-4 py-2.5 text-xs text-zinc-300">
           <span>
-            You have {localOnlyCount} existing local {localOnlyCount === 1 ? "task" : "tasks"} stored only in Ring.
+            {localOnlyCount} local {localOnlyCount === 1 ? "task is" : "tasks are"} not synced to Google Tasks yet.
           </span>
           <button
             type="button"
             disabled={migrating}
             onClick={() => void handleMigrateLocal()}
-            className="rounded-lg border border-ringaccent/40 bg-ringaccent/10 px-3 py-1.5 font-medium text-ringaccent hover:bg-ringaccent/20 transition-colors disabled:opacity-50"
+            className="font-medium text-ringaccent hover:underline underline-offset-2 disabled:opacity-50"
           >
-            {migrating ? "Migrating…" : "Sync local tasks to Google"}
+            {migrating ? "Syncing…" : "Sync local tasks"}
           </button>
         </div>
       )}
@@ -614,7 +652,7 @@ export function TaskKanban({
               onClick={() => void handleSync(false)}
               className="font-medium underline underline-offset-2 hover:text-white"
             >
-              Retry sync
+              Retry
             </button>
           )}
         </div>
@@ -647,6 +685,7 @@ export function TaskKanban({
               key={task.id}
               task={task}
               todayIso={todayIso}
+              showListName={showListNameOnCards}
               onMove={(status) => void updateStatus(task.id, status)}
               onEdit={() => openEditModal(task)}
               onDelete={() => void handleDelete(task.id)}
@@ -662,15 +701,16 @@ export function TaskKanban({
           <div className="grid grid-cols-3 gap-4">
             {grouped.map((col) => (
               <DropColumn key={col.key} id={col.key} title={`${col.label} (${col.tasks.length})`}>
-                <div className="space-y-3 min-h-[240px]">
+                <div className="space-y-2.5 min-h-[240px]">
                   {col.tasks.length === 0 ? (
-                    <p className="py-8 text-center text-xs text-zinc-500">No tasks</p>
+                    <p className="py-10 text-center text-xs text-zinc-600">No tasks</p>
                   ) : (
                     col.tasks.map((task) => (
                       <DraggableTask
                         key={task.id}
                         task={task}
                         todayIso={todayIso}
+                        showListName={showListNameOnCards}
                         onMove={(status) => void updateStatus(task.id, status)}
                         onEdit={() => openEditModal(task)}
                         onDelete={() => void handleDelete(task.id)}
@@ -692,7 +732,7 @@ export function TaskKanban({
           >
             {activeId && activeTask ? (
               <div className="w-[300px] cursor-grabbing">
-                <TaskCard task={activeTask} todayIso={todayIso} isOverlay />
+                <TaskCard task={activeTask} todayIso={todayIso} showListName={showListNameOnCards} isOverlay />
               </div>
             ) : null}
           </DragOverlay>
@@ -713,7 +753,7 @@ export function TaskKanban({
           <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900 p-5 space-y-4 shadow-xl">
             <div className="flex items-center justify-between">
               <h2 id="task-modal-title" className="text-base font-semibold text-white">
-                {editingTask ? "Edit task" : "Add task"}
+                {editingTask ? "Edit task" : "New task"}
               </h2>
               <button
                 type="button"
@@ -753,10 +793,10 @@ export function TaskKanban({
                 </label>
                 <textarea
                   id="task-desc"
-                  rows={3}
+                  rows={2}
                   value={formDescription}
                   onChange={(e) => setFormDescription(e.target.value)}
-                  placeholder="Optional details…"
+                  placeholder="Optional notes…"
                   className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-ringaccent focus:outline-none"
                 />
               </div>
@@ -857,7 +897,7 @@ export function TaskKanban({
                   disabled={savingTask}
                   className="rounded-xl bg-ringaccent px-4 py-2 text-xs font-semibold text-black hover:opacity-90 disabled:opacity-50"
                 >
-                  {savingTask ? "Saving…" : editingTask ? "Save changes" : "Add task"}
+                  {savingTask ? "Saving…" : editingTask ? "Save" : "Add task"}
                 </button>
               </div>
             </form>
@@ -883,10 +923,10 @@ const DropColumn = forwardRef<HTMLDivElement, { id: Task["status"]; title: strin
         ref={combinedRef}
         id={id}
         className={`rounded-2xl border p-4 transition-colors duration-150 ${
-          isOver ? "border-ringaccent/60 bg-zinc-800/60" : "border-zinc-800 bg-zinc-900/40"
+          isOver ? "border-ringaccent/50 bg-zinc-800/50" : "border-zinc-800/90 bg-zinc-900/35"
         }`}
       >
-        <h2 className="mb-4 text-sm font-medium text-zinc-300">{title}</h2>
+        <h2 className="mb-3.5 text-xs font-medium tracking-wide text-zinc-400">{title}</h2>
         {children}
       </div>
     );
@@ -900,12 +940,13 @@ const DraggableTask = memo(
     {
       task: Task;
       todayIso: string;
+      showListName: boolean;
       onMove: (status: Task["status"]) => void;
       onEdit: () => void;
       onDelete: () => void;
       onResolveConflict: (resolution: "keep_ring" | "use_google") => void;
     }
-  >(({ task, todayIso, onMove, onEdit, onDelete, onResolveConflict }, ref) => {
+  >(({ task, todayIso, showListName, onMove, onEdit, onDelete, onResolveConflict }, ref) => {
     const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: task.id });
 
     const combinedRef = (node: HTMLDivElement) => {
@@ -918,7 +959,7 @@ const DraggableTask = memo(
       return (
         <div
           ref={combinedRef}
-          className="h-24 w-full rounded-xl border border-dashed border-zinc-700 bg-zinc-800/30"
+          className="h-16 w-full rounded-xl border border-dashed border-zinc-700 bg-zinc-800/30"
         />
       );
     }
@@ -928,6 +969,7 @@ const DraggableTask = memo(
         <TaskCard
           task={task}
           todayIso={todayIso}
+          showListName={showListName}
           onMove={onMove}
           onEdit={onEdit}
           onDelete={onDelete}
@@ -945,6 +987,7 @@ const TaskCard = memo(
   ({
     task,
     todayIso,
+    showListName = false,
     onMove,
     onEdit,
     onDelete,
@@ -955,6 +998,7 @@ const TaskCard = memo(
   }: {
     task: Task;
     todayIso: string;
+    showListName?: boolean;
     onMove?: (status: Task["status"]) => void;
     onEdit?: () => void;
     onDelete?: () => void;
@@ -963,90 +1007,102 @@ const TaskCard = memo(
     dragAttributes?: any;
     isOverlay?: boolean;
   }) => {
-    const isOverdue = Boolean(task.due_date && task.status !== "done" && task.due_date < todayIso);
-    const isToday = Boolean(task.due_date && task.status !== "done" && task.due_date === todayIso);
+    const isDone = task.status === "done";
+    const isOverdue = Boolean(task.due_date && !isDone && task.due_date < todayIso);
+    const isToday = Boolean(task.due_date && !isDone && task.due_date === todayIso);
     const hasConflict = task.sync_status === "failed" && (task.sync_error || "").toLowerCase().includes("conflict");
+    const hasMeta =
+      Boolean(task.due_date) ||
+      task.priority === "high" ||
+      (showListName && Boolean(task.google_tasklist_title)) ||
+      task.sync_status === "pending" ||
+      task.sync_status === "failed";
 
     return (
       <div
-        className={`rounded-xl border border-zinc-800 bg-zinc-900 p-4 space-y-3 transition-colors duration-150 ${
+        className={`group rounded-xl border border-zinc-800 bg-zinc-900/90 p-3.5 space-y-2.5 transition-colors duration-150 ${
           isOverlay ? "ring-1 ring-ringaccent" : "hover:border-zinc-700"
         }`}
       >
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start gap-2.5">
+          {!isOverlay && onMove ? (
+            <button
+              type="button"
+              onClick={() => onMove(isDone ? "todo" : "done")}
+              aria-label={isDone ? `Reopen ${task.title}` : `Complete ${task.title}`}
+              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors ${
+                isDone
+                  ? "bg-ringaccent text-black"
+                  : "text-zinc-500 hover:text-ringaccent"
+              }`}
+            >
+              {isDone ? <Check className="h-3 w-3 stroke-[2.5]" /> : <Circle className="h-4 w-4" />}
+            </button>
+          ) : null}
+
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-zinc-100 leading-snug">{task.title}</p>
+            <p className={`text-sm font-medium leading-snug ${isDone ? "line-through text-zinc-500" : "text-zinc-100"}`}>
+              {task.title}
+            </p>
             {task.description && (
               <p className="mt-1 text-xs text-zinc-400 line-clamp-2">{task.description}</p>
             )}
           </div>
-          <div className="flex items-center gap-0.5 shrink-0">
-            {!isOverlay && onEdit && (
-              <button
-                type="button"
-                onClick={onEdit}
-                aria-label={`Edit ${task.title}`}
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-              </button>
-            )}
-            {dragListeners && (
-              <button
-                type="button"
-                {...dragListeners}
-                {...dragAttributes}
-                aria-label="Drag task"
-                className="hidden md:flex cursor-grab active:cursor-grabbing p-1 text-zinc-500 hover:text-zinc-300"
-              >
-                <GripVertical className="h-4 w-4" />
-              </button>
-            )}
-          </div>
+
+          {!isOverlay && (
+            <div className="flex items-center gap-0.5 shrink-0 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity duration-150">
+              {onEdit && (
+                <button
+                  type="button"
+                  onClick={onEdit}
+                  aria-label={`Edit ${task.title}`}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {onDelete && (
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  aria-label={`Delete ${task.title}`}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-red-400 transition-colors"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {dragListeners && (
+                <button
+                  type="button"
+                  {...dragListeners}
+                  {...dragAttributes}
+                  aria-label="Drag task"
+                  className="hidden md:flex h-7 w-7 items-center justify-center cursor-grab active:cursor-grabbing text-zinc-500 hover:text-zinc-300"
+                >
+                  <GripVertical className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
-        {(task.due_date || task.google_tasklist_title || task.priority !== "medium" || task.sync_status === "failed" || task.sync_status === "pending") && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        {hasMeta && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pl-6 text-[11px] text-zinc-400">
             {task.due_date && (
               <span
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 border ${
-                  isOverdue
-                    ? "border-red-500/30 bg-red-500/10 text-red-300"
-                    : isToday
-                      ? "border-ringaccent/30 bg-ringaccent/10 text-ringaccent"
-                      : "border-zinc-800 bg-zinc-950 text-zinc-400"
+                className={`inline-flex items-center gap-1 ${
+                  isOverdue ? "text-red-400" : isToday ? "text-ringaccent" : "text-zinc-400"
                 }`}
               >
                 <Calendar className="h-3 w-3" />
                 {isToday ? "Today" : task.due_date}
               </span>
             )}
-            {task.priority && task.priority !== "medium" && (
-              <span
-                className={`rounded-md px-2 py-0.5 border capitalize ${
-                  task.priority === "high"
-                    ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
-                    : "border-zinc-800 bg-zinc-950 text-zinc-400"
-                }`}
-              >
-                {task.priority}
-              </span>
-            )}
-            {task.google_tasklist_title && (
-              <span className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-zinc-400">
-                {task.google_tasklist_title}
-              </span>
-            )}
-            {task.sync_status === "pending" && (
-              <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-amber-300">
-                Pending sync
-              </span>
-            )}
+            {task.priority === "high" && <span className="text-amber-400">High</span>}
+            {showListName && task.google_tasklist_title && <span>{task.google_tasklist_title}</span>}
+            {task.sync_status === "pending" && <span className="text-amber-400">Pending sync</span>}
             {task.sync_status === "failed" && (
-              <span
-                title={task.sync_error || "Sync failed"}
-                className="rounded-md border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-red-300"
-              >
+              <span title={task.sync_error || "Sync failed"} className="text-red-400">
                 {hasConflict ? "Conflict" : "Sync failed"}
               </span>
             )}
@@ -1054,7 +1110,7 @@ const TaskCard = memo(
         )}
 
         {hasConflict && !isOverlay && onResolveConflict && (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 space-y-1.5 text-[11px] text-amber-200">
+          <div className="ml-6 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 space-y-1.5 text-[11px] text-amber-200">
             <p>{task.sync_error}</p>
             <div className="flex items-center gap-2">
               <button
@@ -1076,12 +1132,12 @@ const TaskCard = memo(
         )}
 
         {!isOverlay && onMove && (
-          <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="pl-6 md:hidden">
             <select
               aria-label={`Status for ${task.title}`}
               value={task.status}
               onChange={(e) => onMove(e.target.value as Task["status"])}
-              className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-300 focus:border-ringaccent focus:outline-none"
+              className="rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-300 focus:border-ringaccent focus:outline-none"
             >
               {columns.map((c) => (
                 <option key={c.key} value={c.key}>
@@ -1089,27 +1145,6 @@ const TaskCard = memo(
                 </option>
               ))}
             </select>
-
-            <div className="flex items-center gap-1.5">
-              {task.status !== "done" && (
-                <button
-                  type="button"
-                  onClick={() => onMove("done")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-ringaccent hover:text-ringaccent transition-colors duration-150"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Done
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onDelete}
-                aria-label={`Delete ${task.title}`}
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-red-400 transition-colors duration-150"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
           </div>
         )}
       </div>

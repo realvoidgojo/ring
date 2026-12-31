@@ -77,9 +77,9 @@ export default function TasksPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl p-4 md:p-8 space-y-6 font-sans">
-      <h1 className="text-2xl font-semibold tracking-tight text-white">Tasks</h1>
+    <div className="mx-auto max-w-5xl p-4 md:p-8 font-sans">
       <TaskKanban
+        title="Tasks"
         initialTasks={tasks}
         tasksEnabled={tasksEnabled}
         initialLists={lists}
