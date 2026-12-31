@@ -33,31 +33,27 @@ export default function LoginPage() {
         }}
       />
 
-      <div className="relative z-10 flex flex-col items-center max-w-2xl text-center space-y-12 pointer-events-none">
-        <div></div>
-
-        <div className="space-y-6">
+      <div className="relative z-10 flex flex-col items-center max-w-2xl text-center gap-7 sm:gap-8 pointer-events-none">
+        <div className="space-y-3 sm:space-y-4">
           <h1 className="text-5xl font-semibold tracking-tight md:text-7xl text-white">
             Ring
           </h1>
 
-          <p className="text-base md:text-xl text-zinc-400 leading-relaxed max-w-md mx-auto">
+          <p className="text-sm sm:text-base md:text-xl text-zinc-400 leading-relaxed max-w-md mx-auto">
             <span className="sm:hidden">Voice to tasks, reminders, and memory.</span>
             <span className="hidden sm:inline">Turn conversations into tasks, reminders, and memory.</span>
           </p>
         </div>
 
-        <div className="flex flex-col items-center gap-8 pt-4 w-full max-w-sm scale-in pointer-events-auto">
+        <div className="flex flex-col items-center gap-5 w-full max-w-sm scale-in pointer-events-auto">
           <GoogleSignIn />
 
-          <div className="flex flex-col items-center gap-4">
-            <div className="flex items-center gap-2 text-zinc-500 text-sm">
-
-              <Link href="/demo" className="text-zinc-300 hover:text-white underline underline-offset-4 transition-colors">
-                Try the demo
-              </Link>
-            </div>
-          </div>
+          <Link
+            href="/demo"
+            className="text-sm text-zinc-300 hover:text-white underline underline-offset-4 transition-colors"
+          >
+            Try the demo
+          </Link>
         </div>
       </div>
 
