@@ -23,6 +23,16 @@ export default function LoginPage() {
         waveSpeed={0.05}
       />
 
+      {/* Darken center behind login copy on mobile where there is no cursor hover */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 md:hidden"
+        style={{
+          background:
+            "radial-gradient(ellipse 80% 60% at 50% 50%, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.68) 55%, rgba(0, 0, 0, 0) 100%)",
+        }}
+      />
+
       <div className="relative z-10 flex flex-col items-center max-w-2xl text-center space-y-12 pointer-events-none">
         <div></div>
 
@@ -32,7 +42,8 @@ export default function LoginPage() {
           </h1>
 
           <p className="text-base md:text-xl text-zinc-400 leading-relaxed max-w-md mx-auto">
-            Turn conversations into tasks, reminders, and memory.
+            <span className="sm:hidden">Voice to tasks, reminders, and memory.</span>
+            <span className="hidden sm:inline">Turn conversations into tasks, reminders, and memory.</span>
           </p>
         </div>
 

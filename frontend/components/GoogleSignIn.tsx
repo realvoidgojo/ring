@@ -45,7 +45,10 @@ export function GoogleSignIn() {
   if (checked && !enabled) {
     return (
       <p className="text-xs text-zinc-400">
-        Live Google sign-in requires a configured backend API. Use the interactive demo below.
+        <span className="sm:hidden">Sign-in offline. Try the demo below.</span>
+        <span className="hidden sm:inline">
+          Live Google sign-in requires a configured backend API. Use the interactive demo below.
+        </span>
       </p>
     );
   }

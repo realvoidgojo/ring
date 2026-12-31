@@ -66,19 +66,19 @@ export default function Hero() {
       </div>
 
       {/* Visual Section: Panoramic Edge-to-Edge Trio */}
-      <div className="relative w-full h-[400px] z-10 overflow-visible" style={{ marginTop: "-280px" }}>
+      <div className="relative w-full h-[180px] sm:h-[260px] md:h-[400px] mt-6 md:-mt-[280px] z-10 overflow-visible">
         {/* Robot Hand */}
         <motion.div
           initial={{ x: -100, opacity: 0 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 1.2, delay: 0.6 }}
-          className="absolute top-[35%] -translate-y-1/4 left-0 w-[42%] md:w-[45%] lg:w-[46%] h-full"
+          className="absolute top-0 md:top-[35%] md:-translate-y-1/4 left-0 w-[44%] md:w-[45%] lg:w-[46%] h-full"
         >
           <Image
             src="/robot_hand_left.png"
             alt="Robot hand"
             fill
-            className="object-contain object-left scale-75 origin-left"
+            className="object-contain object-left scale-90 md:scale-75 origin-left"
             priority
           />
         </motion.div>
@@ -87,7 +87,7 @@ export default function Hero() {
           initial={{ x: 100, opacity: 0 }}
           animate={{ x: 0, opacity: 1 }}
           transition={{ duration: 1.2, delay: 0.6 }}
-          className="absolute top-[35%] -translate-y-1/4 right-0 w-[42%] md:w-[45%] lg:w-[46%] h-full"
+          className="absolute top-0 md:top-[35%] md:-translate-y-1/4 right-0 w-[44%] md:w-[45%] lg:w-[46%] h-full"
         >
           <Image
             src="/human_hand_right.png"
