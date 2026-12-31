@@ -37,13 +37,19 @@ class TaskResolveBody(BaseModel):
 
 @router.get("/calendar/list")
 def list_calendar_events(
+    time_min: str | None = None,
+    time_max: str | None = None,
+    max_results: int = 100,
     user_id = Depends(get_current_user_id),
 ):
     try:
         tools = get_calendar_tools(user_id)
         if not tools or "list_upcoming_events" not in tools:
             raise HTTPException(status_code=400, detail="Google Calendar not connected")
-        return {"events": tools["list_upcoming_events"]()}
+        fn = tools["list_upcoming_events"]
+        if time_min is not None or time_max is not None:
+            return {"events": fn(max_results=max_results, time_min=time_min, time_max=time_max)}
+        return {"events": fn()}
     except HTTPException:
         raise
     except Exception:

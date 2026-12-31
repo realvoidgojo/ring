@@ -431,9 +431,20 @@ export async function updateGoogleSettings(userId: string, settings: any) {
 }
 
 // Google Workspace Tools
-export async function listCalendarEvents(userId: string) {
+export async function listCalendarEvents(
+  userId: string,
+  range?: { time_min?: string; time_max?: string; max_results?: number }
+) {
+  const qs = new URLSearchParams();
+  if (range?.time_min) qs.set("time_min", range.time_min);
+  if (range?.time_max) qs.set("time_max", range.time_max);
+  if (range?.max_results) qs.set("max_results", String(range.max_results));
+  const query = qs.toString();
   try {
-    return await apiFetch("/api/google/calendar/list", { headers: await getAuthHeaders() });
+    return await apiFetch(query ? `/api/google/calendar/list?${query}` : "/api/google/calendar/list", {
+      headers: await getAuthHeaders(),
+      cache: "no-store",
+    });
   } catch (err) {
     if (err instanceof ApiError && err.status === 400 &&
         err.detail === "Google Calendar not connected") {

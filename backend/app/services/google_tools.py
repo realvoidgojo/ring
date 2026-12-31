@@ -9,14 +9,23 @@ def get_calendar_tools(user_id: Any):
     cal = service.get_calendar_service()
     if not cal: return {}
 
-    def list_upcoming_events(max_results: int = 10):
+    def list_upcoming_events(
+        max_results: int = 10,
+        time_min: str | None = None,
+        time_max: str | None = None,
+    ):
         from app.core.time_utils import get_internet_ist_time
-        now = get_internet_ist_time().isoformat()
-        events_result = cal.events().list(
-            calendarId='primary', timeMin=now,
-            maxResults=max_results, singleEvents=True,
-            orderBy='startTime'
-        ).execute()
+        start_min = time_min or get_internet_ist_time().isoformat()
+        kwargs: dict[str, Any] = {
+            "calendarId": "primary",
+            "timeMin": start_min,
+            "maxResults": min(max(int(max_results), 1), 250),
+            "singleEvents": True,
+            "orderBy": "startTime",
+        }
+        if time_max:
+            kwargs["timeMax"] = time_max
+        events_result = cal.events().list(**kwargs).execute()
         return events_result.get('items', [])
 
     def schedule_event(summary: str, start_time: str, end_time: str | None = None, description: str = "", timezone_str: str = "UTC"):
