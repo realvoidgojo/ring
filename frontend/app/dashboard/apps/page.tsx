@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Calendar, Check, Folder, Mail } from "lucide-react";
+import { Calendar, Check, CheckSquare, Folder, Mail } from "lucide-react";
 import {
   disconnectGoogle,
   getGoogleAuthUrl,
@@ -64,13 +64,17 @@ export default function AppsPage() {
 
   const toggleSetting = async (key: string) => {
     setNotice("");
+    if (key === "enabled_tasks" && !status?.tasks_scope_granted) {
+      await handleConnect();
+      return;
+    }
     const newVal = !status[key];
     const userId = (await getRealUserId()) || MOCK_USER_ID;
     try {
       await updateGoogleSettings(userId, { [key]: newVal });
       setStatus(await getGoogleStatus(userId));
     } catch {
-      setNotice("Could not update access. Reconnect Google before retrying.");
+      setNotice("Could not update access. Reconnect Google to grant the requested permission.");
     }
   };
 
@@ -78,12 +82,19 @@ export default function AppsPage() {
     return <div className="p-6 text-sm text-zinc-400">Loading apps…</div>;
   }
 
+  const services = [
+    { key: "enabled_calendar", icon: Calendar, label: "Calendar", desc: "Read and create events" },
+    { key: "enabled_drive", icon: Folder, label: "Drive", desc: "Search, read, and create files" },
+    { key: "enabled_mail", icon: Mail, label: "Gmail", desc: "Read, draft, and send emails" },
+    { key: "enabled_tasks", icon: CheckSquare, label: "Tasks", desc: "Manage and synchronize tasks" },
+  ];
+
   return (
     <div className="mx-auto max-w-4xl p-4 md:p-8 space-y-6 font-sans">
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight text-white">Apps</h1>
         <p className="text-sm text-zinc-400">
-          Connect Google to use Calendar, Drive, and Gmail in chat.
+          Connect Google to use Calendar, Drive, Gmail, and Tasks across Ring.
         </p>
       </div>
 
@@ -169,41 +180,51 @@ export default function AppsPage() {
         </div>
 
         {status?.connected && (
-          <div className="grid gap-3 md:grid-cols-3 border-t border-zinc-800 pt-5">
-            {[
-              { key: "enabled_calendar", icon: Calendar, label: "Calendar", desc: "Read and create events" },
-              { key: "enabled_drive", icon: Folder, label: "Drive", desc: "Search, read, and create files" },
-              { key: "enabled_mail", icon: Mail, label: "Gmail", desc: "Read, draft, and send emails" },
-            ].map((srv) => (
-              <div
-                key={srv.key}
-                className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-3"
-              >
-                <div className="flex items-center justify-between">
-                  <srv.icon className="h-4 w-4 text-zinc-300" />
-                  <button
-                    type="button"
-                    aria-label={srv.label}
-                    role="switch"
-                    aria-checked={!!status[srv.key]}
-                    onClick={() => void toggleSetting(srv.key)}
-                    className={`relative h-6 w-11 rounded-full transition-colors duration-150 ${
-                      status[srv.key] ? "bg-ringaccent" : "bg-zinc-700"
-                    }`}
-                  >
-                    <span
-                      className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-transform duration-150 ${
-                        status[srv.key] ? "left-6" : "left-1"
-                      }`}
-                    />
-                  </button>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 border-t border-zinc-800 pt-5">
+            {services.map((srv) => {
+              const needsTasksGrant = srv.key === "enabled_tasks" && !status?.tasks_scope_granted;
+              return (
+                <div
+                  key={srv.key}
+                  className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-3 flex flex-col justify-between"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <srv.icon className="h-4 w-4 text-zinc-300" />
+                      <button
+                        type="button"
+                        aria-label={srv.label}
+                        role="switch"
+                        aria-checked={!!status[srv.key]}
+                        onClick={() => void toggleSetting(srv.key)}
+                        className={`relative h-6 w-11 rounded-full transition-colors duration-150 ${
+                          status[srv.key] ? "bg-ringaccent" : "bg-zinc-700"
+                        }`}
+                      >
+                        <span
+                          className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-transform duration-150 ${
+                            status[srv.key] ? "left-6" : "left-1"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-medium text-white">{srv.label}</h3>
+                      <p className="text-xs text-zinc-400">{srv.desc}</p>
+                    </div>
+                  </div>
+                  {needsTasksGrant && (
+                    <button
+                      type="button"
+                      onClick={() => void handleConnect()}
+                      className="w-full rounded-lg border border-ringaccent/40 bg-ringaccent/10 px-2.5 py-1.5 text-xs font-medium text-ringaccent hover:bg-ringaccent/20 transition-colors"
+                    >
+                      Grant Tasks permission
+                    </button>
+                  )}
                 </div>
-                <div>
-                  <h3 className="text-sm font-medium text-white">{srv.label}</h3>
-                  <p className="text-xs text-zinc-400">{srv.desc}</p>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

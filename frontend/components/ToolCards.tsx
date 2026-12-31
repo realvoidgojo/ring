@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Brain, Calendar as CalendarIcon, ExternalLink, FileText, Mail } from "lucide-react";
+import { Brain, Calendar as CalendarIcon, CheckCircle2, Circle, Clock, ExternalLink, FileText, ListTodo, Mail } from "lucide-react";
 import type { DriveCitation, ExecutionReceipt, SuggestedAction } from "@/lib/types";
 import { ActionReviewCard, type EditableProposal } from "./assistant/ActionReviewCard";
 
@@ -452,6 +452,79 @@ export function ToolResultCard({
       );
     }
 
+    if (action === "task_lists") {
+      const lists = data?.lists || [];
+      if (lists.length === 0) return <p className="text-xs text-zinc-400">No Google Task lists found.</p>;
+      return (
+        <div className="divide-y divide-zinc-800">
+          {lists.map((l: any, idx: number) => (
+            <div key={l.id || idx} className="flex items-center justify-between gap-3 py-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <ListTodo className="h-4 w-4 text-ringaccent shrink-0" />
+                <span className="text-sm font-medium text-white truncate">{l.title}</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {l.is_default && (
+                  <span className="rounded-md border border-ringaccent/30 bg-ringaccent/10 px-2 py-0.5 text-[11px] text-ringaccent">
+                    Default
+                  </span>
+                )}
+                {l.selected && (
+                  <span className="rounded-md border border-zinc-700 bg-zinc-800/80 px-2 py-0.5 text-[11px] text-zinc-300">
+                    Synced
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    if (action === "task_list" || action === "task_search") {
+      const items = data?.items || [];
+      if (items.length === 0) return <p className="text-xs text-zinc-400">No matching tasks found.</p>;
+      return (
+        <div className="divide-y divide-zinc-800">
+          {items.map((t: any, position: number) => {
+            const done = t.status === "done";
+            const inProgress = t.status === "in_progress";
+            return (
+              <div key={t.id || position} className="flex items-start justify-between gap-3 py-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  {done ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 text-ringaccent shrink-0" />
+                  ) : inProgress ? (
+                    <Clock className="mt-0.5 h-4 w-4 text-amber-400 shrink-0" />
+                  ) : (
+                    <Circle className="mt-0.5 h-4 w-4 text-zinc-500 shrink-0" />
+                  )}
+                  <div className="min-w-0 space-y-0.5">
+                    <p className={`text-sm font-medium leading-snug ${done ? "line-through text-zinc-400" : "text-white"}`}>
+                      {position + 1}. {t.title}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+                      <span>{done ? "Done" : inProgress ? "In progress" : "To do"}</span>
+                      {t.due_date && <span>· Due {t.due_date}</span>}
+                      {t.google_tasklist_title && <span>· {t.google_tasklist_title}</span>}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    if (action === "task_sync") {
+      return (
+        <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 px-3.5 py-2.5 text-xs text-zinc-300">
+          Synced Google Tasks ({data?.pushed_google ?? 0} pushed, {data?.created_local ?? 0} added, {data?.updated_local ?? 0} updated).
+        </div>
+      );
+    }
+
     if (action === "memory_search" && Array.isArray(data)) {
       return <MemorySourcesCard items={data} />;
     }
@@ -467,9 +540,15 @@ export function ToolResultCard({
       action === "mail_trash" ||
       action === "drive_create" ||
       action === "drive_rename" ||
-      action === "drive_trash"
+      action === "drive_trash" ||
+      action === "task_create" ||
+      action === "task_update" ||
+      action === "task_complete" ||
+      action === "task_reopen" ||
+      action === "task_delete" ||
+      action === "task_move"
     ) {
-      const label = data?.summary || data?.name || data?.subject;
+      const label = data?.summary || data?.name || data?.subject || data?.title;
       return label ? (
         <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-xs text-zinc-300">
           {String(label)}

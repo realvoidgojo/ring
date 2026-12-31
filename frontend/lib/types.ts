@@ -39,7 +39,7 @@ export type CapabilityAction = {
 
 export type AssistantCapabilities = {
   google_connected: boolean;
-  integrations: { mail: boolean; calendar: boolean; drive: boolean };
+  integrations: { mail: boolean; calendar: boolean; drive: boolean; tasks?: boolean };
   actions: CapabilityAction[];
 };
 
@@ -92,10 +92,41 @@ export type Conversation = {
 export type Task = {
   id: string;
   title: string;
-  description?: string;
+  description?: string | null;
   status: "todo" | "in_progress" | "done";
   priority: "low" | "medium" | "high";
-  due_date?: string;
+  due_date?: string | null;
+  google_task_id?: string | null;
+  google_tasklist_id?: string | null;
+  google_tasklist_title?: string | null;
+  google_updated_at?: string | null;
+  last_synced_at?: string | null;
+  sync_status?: "local" | "synced" | "pending" | "failed";
+  source?: "ring" | "google";
+  sync_error?: string | null;
+  updated_at?: string | null;
+};
+
+export type GoogleTaskList = {
+  id: string;
+  title: string;
+  updated?: string | null;
+  selected: boolean;
+  is_default: boolean;
+};
+
+export type GoogleTasksSyncReport = {
+  synced: boolean;
+  synced_at: string;
+  created_local: number;
+  updated_local: number;
+  deleted_local: number;
+  pushed_google: number;
+  conflicts: number;
+  errors: string[];
+  lists: GoogleTaskList[];
+  tasks: Task[];
+  migrated_count?: number;
 };
 
 export type Reminder = {

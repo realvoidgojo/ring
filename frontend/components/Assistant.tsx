@@ -462,11 +462,13 @@ export function Assistant({
         ? [{ who: "Ring", receipt: data.receipt, citations: proposal.citations }]
         : [{ who: "Ring", text: statusText, citations: proposal.citations }];
       dialogue.current.push("Ring: " + statusText);
-      if (!data.receipt && !saved[executedAction] && data.result !== undefined && data.result !== null) {
-        const source = executedAction === "memory_search" ? "Memory" : "Google";
-        additions.push({ who: source, result: { action: executedAction, data: data.result } });
+      if (data.result !== undefined && data.result !== null) {
         const ctx = formatToolContext(executedAction, data.result);
         if (ctx) dialogue.current.push(ctx);
+        if (!data.receipt && !saved[executedAction]) {
+          const source = executedAction === "memory_search" ? "Memory" : "Google";
+          additions.push({ who: source, result: { action: executedAction, data: data.result } });
+        }
       }
       const nextLines = [...linesRef.current, ...additions];
       setLines(nextLines);

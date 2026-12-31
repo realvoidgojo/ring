@@ -1,7 +1,7 @@
 """Request/response schemas, reference resolution, and policy validation rules."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from uuid import UUID
 import re
 from typing import Any
@@ -23,9 +23,10 @@ from app.services.assistant.registry import (
 PERSONAL = {
     "task_create": (
         r"(?:(?:add|make|create|save|set|put|track|log)\b.*\b(?:tasks?|to[ -]?dos?)\b"
+        r"|(?:turn|convert|make)\b.*\binto a (?:task|to[ -]?do)\b"
         r"|(?:tasks?|to[ -]?dos?)\s*(?:to|for|:)\b"
         r"|need to (?:remember to )?(?:do|finish|complete|handle)\b"
-        r"|add\b.*\bto my list\b)"
+        r"|add\b.*\bto my (?:(?:task|to[ -]?do) )?list\b)"
     ),
     "reminder_create": (
         r"(?:remind me|remember me to\b"
@@ -178,6 +179,29 @@ def validate_plan(plan: Plan, history: list[str], user_email: str = "") -> str |
         raise ToolValidationError("Invalid target identifier")
     if "to" in args and not re.fullmatch(r"[^\s,;<>@]+@[^\s,;<>@]+\.[^\s,;<>@]+", args["to"]):
         return keep_question_or(plan.reply, "Could you share a valid email address for the recipient?")
+    if "due_date" in args and args["due_date"].strip():
+        raw_due = args["due_date"].strip()
+        if raw_due.lower() != "clear":
+            try:
+                args["due_date"] = date.fromisoformat(raw_due[:10]).isoformat()
+            except ValueError:
+                return keep_question_or(plan.reply, "What due date should I set (YYYY-MM-DD)?")
+        else:
+            args["due_date"] = "clear"
+    if "priority" in args and args["priority"].strip():
+        prio = args["priority"].strip().lower()
+        if prio not in {"low", "medium", "high"}:
+            return keep_question_or(plan.reply, "Should the priority be low, medium, or high?")
+        args["priority"] = prio
+    if "status" in args and args["status"].strip() and spec.name == "task_update":
+        st = args["status"].strip().lower().replace(" ", "_")
+        if st in {"to_do", "needsaction"}:
+            st = "todo"
+        elif st == "completed":
+            st = "done"
+        if st not in {"todo", "in_progress", "done"}:
+            return keep_question_or(plan.reply, "Should the status be To do, In progress, or Done?")
+        args["status"] = st
     if "start" in args:
         start, end = [datetime.fromisoformat(args[key].replace("Z", "+00:00")) for key in ("start", "end")]
         if not start.tzinfo or not end.tzinfo or end <= start:
@@ -204,10 +228,10 @@ def should_continue_after_read(
         return False
     if action == "memory_search":
         return True
-    if action in ("mail_list", "mail_search", "draft_list", "drive_search", "calendar_list"):
+    if action in ("mail_list", "mail_search", "draft_list", "drive_search", "calendar_list", "task_list", "task_search", "task_lists", "task_sync"):
         return bool(
             re.search(
-                r"\b(?:and|then|summarize|summary|bullet|bullets|explain|read|open|show|delete|trash|rename|update|send|draft|what)\b",
+                r"\b(?:and|then|summarize|summary|bullet|bullets|explain|read|open|show|delete|trash|remove|rename|update|change|move|send|draft|what|complete|completed|finish|finished|done|reopen|mark|schedule|today|focus)\b",
                 message,
                 re.I,
             )

@@ -84,6 +84,8 @@ def tool_source(action: str) -> str:
         return "google_drive"
     if action.startswith("calendar_"):
         return "google_calendar"
+    if action.startswith("task_"):
+        return "google_tasks"
     if action.startswith("memory_"):
         return "memory"
     return "local_workspace"
@@ -179,6 +181,33 @@ def compact_tool_data(action: str, data: object) -> object:
             "webViewLink": _clip_text(data.get("webViewLink", ""), 300)[0],
             "text": body_text,
             "truncated": truncated,
+        }
+    if action in ("task_list", "task_search") and isinstance(data, dict):
+        items = data.get("items") or []
+        return {
+            "synced": bool(data.get("synced")),
+            "items": [
+                {
+                    "id": str(t.get("id", "")),
+                    "title": _clip_text(t.get("title", ""), 140)[0],
+                    "status": t.get("status", "todo"),
+                    "due_date": t.get("due_date") or "",
+                    "list": _clip_text(t.get("google_tasklist_title") or "Ring", 60)[0],
+                    "sync_status": t.get("sync_status", "local"),
+                }
+                for t in items[:15]
+                if isinstance(t, dict)
+            ],
+            "truncated": len(items) > 15,
+        }
+    if action == "task_lists" and isinstance(data, dict):
+        lists = data.get("lists") or []
+        return {
+            "lists": [
+                {"id": l.get("id", ""), "title": _clip_text(l.get("title", ""), 80)[0], "selected": bool(l.get("selected"))}
+                for l in lists[:20]
+                if isinstance(l, dict)
+            ]
         }
     if action == "memory_search" and isinstance(data, list):
         return [

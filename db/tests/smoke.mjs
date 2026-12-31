@@ -121,6 +121,27 @@ await pg.query(
   [wf.rows[0].id, userA]
 );
 
+// Verify Google Tasks schema extensions, defaults, and account-scoped uniqueness
+await pg.query(
+  "insert into google_tokens(user_id, enabled_tasks, tasks_selected_list_ids, tasks_default_list_id) values ($1, true, ARRAY['list-ring'], 'list-ring')",
+  [userA]
+);
+await pg.query(
+  "insert into tasks(user_id, title, status, google_task_id, google_tasklist_id, google_tasklist_title, sync_status, source) values ($1, 'Check bike tire pressure', 'in_progress', 'gt-1', 'list-ring', 'Ring', 'synced', 'google')",
+  [userA]
+);
+await assert.rejects(
+  pg.query(
+    "insert into tasks(user_id, title, google_task_id, google_tasklist_id) values ($1, 'Duplicate', 'gt-1', 'list-ring')",
+    [userA]
+  )
+);
+// Same google_task_id under userB must succeed (tenant isolation)
+await pg.query(
+  "insert into tasks(user_id, title, google_task_id, google_tasklist_id) values ($1, 'User B task', 'gt-1', 'list-ring')",
+  [userB]
+);
+
 await pg.query("delete from users where id = $1", [userA]);
 const remaining = await pg.query("select count(*)::int as c from memory_vectors where user_id = $1", [userA]);
 assert.equal(remaining.rows[0].c, 0);
@@ -128,6 +149,8 @@ const remainingWf = await pg.query("select count(*)::int as c from workflows whe
 assert.equal(remainingWf.rows[0].c, 0);
 const remainingSteps = await pg.query("select count(*)::int as c from workflow_steps where user_id = $1", [userA]);
 assert.equal(remainingSteps.rows[0].c, 0);
+const remainingTasks = await pg.query("select count(*)::int as c from tasks where user_id = $1", [userA]);
+assert.equal(remainingTasks.rows[0].c, 0);
 
 await pg.close();
-console.log("Migration, pgvector, workflow tables, tenant isolation and cascade passed");
+console.log("Migration, pgvector, workflow tables, Google Tasks schema, tenant isolation and cascade passed");

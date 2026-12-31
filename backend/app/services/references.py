@@ -1,9 +1,16 @@
 """Resolve references against the most recent displayed list of the right type."""
 import re
 
-LISTS = {"mail_list": "mail", "mail_search": "mail", "drive_search": "drive",
-         "draft_list": "draft", "calendar_list": "calendar"}
-LABELS = {"mail": "email", "drive": "file", "calendar": "event", "draft": "draft"}
+LISTS = {
+    "mail_list": "mail",
+    "mail_search": "mail",
+    "drive_search": "drive",
+    "draft_list": "draft",
+    "calendar_list": "calendar",
+    "task_list": "task",
+    "task_search": "task",
+}
+LABELS = {"mail": "email", "drive": "file", "calendar": "event", "draft": "draft", "task": "task"}
 ORDINALS = "first second third fourth fifth sixth seventh eighth ninth tenth".split()
 ITEM = re.compile(r"(?:^| \| )(\d+)\. id=([a-zA-Z0-9_-]{1,256})(.*?)" r"(?= \| \d+\. id=|$)")
 POSITION = re.compile(
@@ -25,7 +32,11 @@ def latest(history, family=None):
         kind = action.split("_")[0]
         if family and family != kind:
             continue
-        if (action.endswith("_read") or action.endswith("_create")) and selected is None:
+        if (
+            action.endswith("_read")
+            or action.endswith("_create")
+            or action in ("task_update", "task_complete", "task_reopen", "task_move")
+        ) and selected is None:
             match = re.match(r"id=([\w-]+)(?: |$)", data) or re.search(r'"id"\s*:\s*"([\w-]+)"', data)
             if match:
                 selected = match[1]
@@ -62,13 +73,17 @@ def resolve(action, history, suggested):
     # Match user words only. A model-picked key cannot break a tie.
     stop = set(
         "please can you read open show me the a an my email mail message draft drive file event calendar "
+        "task tasks todo todos list complete completed done reopen mark finish finished "
         "from by about called named with subject titled one delete trash rename move to update change "
-        "this that it pdf doc document here".split()
+        "this that it pdf doc document here as actually ok okay now then also well just hey ring".split()
     )
     words = set(re.findall(r"\w+", target)) - stop
     if words and not words <= {"it", "that", "this"}:
         matches = [key for _, key, label in items if words <= set(re.findall(r"\w+", label.casefold()))]
-        return matches[0] if len(matches) == 1 else None
+        if matches:
+            return matches[0] if len(matches) == 1 else None
+        if items or not (selected and re.search(r"\b(it|that|this)\b", text)):
+            return None
     if selected and re.search(r"\b(it|that|this)\b", text):
         return selected
     if len(items) == 1:

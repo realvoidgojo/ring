@@ -31,8 +31,33 @@ class ItemIdArgs(StrictToolArgs):
     id: str = Field(min_length=1, max_length=256)
 
 
+class TaskListArgs(StrictToolArgs):
+    query: str = Field(default="", max_length=2000)
+    status: str = Field(default="", max_length=32)
+    due: str = Field(default="", max_length=32)
+    list_name: str = Field(default="", max_length=200)
+
+
 class TaskCreateArgs(StrictToolArgs):
     title: str = Field(min_length=1, max_length=1000)
+    description: str = Field(default="", max_length=4000)
+    due_date: str = Field(default="", max_length=32)
+    priority: str = Field(default="", max_length=16)
+    list_name: str = Field(default="", max_length=200)
+
+
+class TaskUpdateArgs(StrictToolArgs):
+    id: str = Field(min_length=1, max_length=256)
+    title: str = Field(default="", max_length=1000)
+    description: str = Field(default="", max_length=4000)
+    due_date: str = Field(default="", max_length=32)
+    priority: str = Field(default="", max_length=16)
+    status: str = Field(default="", max_length=32)
+
+
+class TaskMoveArgs(StrictToolArgs):
+    id: str = Field(min_length=1, max_length=256)
+    list_name: str = Field(min_length=1, max_length=200)
 
 
 class ReminderCreateArgs(StrictToolArgs):
@@ -84,7 +109,7 @@ class ToolSpec:
     description: str
     schema: type[StrictToolArgs]
     mode: Literal["read", "write"]
-    category: Literal["personal", "memory", "drive", "mail", "calendar"]
+    category: Literal["personal", "memory", "drive", "mail", "calendar", "tasks"]
     requires_confirmation: bool
     requires_explicit_personal_intent: bool = False
     allow_empty_fields: tuple[str, ...] = ()
@@ -122,6 +147,46 @@ class ToolSpec:
 
 _TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
+        name="task_lists",
+        description="List the user's Google Task lists (e.g. Ring, My Tasks).",
+        schema=EmptyArgs,
+        mode="read",
+        category="tasks",
+        requires_confirmation=False,
+    ),
+    ToolSpec(
+        name="task_list",
+        description="Retrieve tasks from Ring and synchronized Google Tasks lists. Supports optional filters.",
+        schema=TaskListArgs,
+        mode="read",
+        category="tasks",
+        requires_confirmation=False,
+        allow_empty_fields=("query", "status", "due", "list_name"),
+        field_descriptions={
+            "query": "Optional keyword filter",
+            "status": "Optional status filter: todo, in_progress, done, pending, or empty for all",
+            "due": "Optional due filter: today, upcoming, or empty for all",
+            "list_name": "Optional Google Task list name (e.g. Ring)",
+        },
+    ),
+    ToolSpec(
+        name="task_search",
+        description="Search the user's tasks by natural language keywords.",
+        schema=QueryArgs,
+        mode="read",
+        category="tasks",
+        requires_confirmation=False,
+        field_descriptions={"query": "Search words from task title or description"},
+    ),
+    ToolSpec(
+        name="task_sync",
+        description="Synchronize Ring tasks two-way with Google Tasks immediately.",
+        schema=EmptyArgs,
+        mode="read",
+        category="tasks",
+        requires_confirmation=False,
+    ),
+    ToolSpec(
         name="task_create",
         description="Prepare a task/to-do item for user confirmation. Only use when the user explicitly wants a task tracked.",
         schema=TaskCreateArgs,
@@ -129,7 +194,70 @@ _TOOLS: tuple[ToolSpec, ...] = (
         category="personal",
         requires_confirmation=True,
         requires_explicit_personal_intent=True,
-        field_descriptions={"title": "Concise task title requested by the user"},
+        allow_empty_fields=("description", "due_date", "priority", "list_name"),
+        field_descriptions={
+            "title": "Concise task title requested by the user",
+            "description": "Optional task notes or details",
+            "due_date": "Optional due date in YYYY-MM-DD format",
+            "priority": "Optional priority: low, medium, or high",
+            "list_name": "Optional Google Task list name (defaults to Ring)",
+        },
+    ),
+    ToolSpec(
+        name="task_update",
+        description="Prepare edits to an existing task from earlier task results (requires confirmation).",
+        schema=TaskUpdateArgs,
+        mode="write",
+        category="tasks",
+        requires_confirmation=True,
+        allow_empty_fields=("title", "description", "due_date", "priority", "status"),
+        field_descriptions={
+            "id": "Ordinal (e.g. 'second') or title words from recent task results",
+            "title": "Updated task title (leave empty to keep current)",
+            "description": "Updated notes (leave empty to keep current)",
+            "due_date": "Updated due date in YYYY-MM-DD format (or 'clear' to remove)",
+            "priority": "Updated priority: low, medium, or high",
+            "status": "Updated status: todo, in_progress, or done",
+        },
+    ),
+    ToolSpec(
+        name="task_complete",
+        description="Mark an existing task complete (requires confirmation).",
+        schema=ItemIdArgs,
+        mode="write",
+        category="tasks",
+        requires_confirmation=True,
+        field_descriptions={"id": "Ordinal or title words of the task to complete"},
+    ),
+    ToolSpec(
+        name="task_reopen",
+        description="Reopen a completed task back to todo (requires confirmation).",
+        schema=ItemIdArgs,
+        mode="write",
+        category="tasks",
+        requires_confirmation=True,
+        field_descriptions={"id": "Ordinal or title words of the task to reopen"},
+    ),
+    ToolSpec(
+        name="task_delete",
+        description="Permanently delete a task from Ring and Google Tasks (requires confirmation).",
+        schema=ItemIdArgs,
+        mode="write",
+        category="tasks",
+        requires_confirmation=True,
+        field_descriptions={"id": "Ordinal or title words of the task to delete"},
+    ),
+    ToolSpec(
+        name="task_move",
+        description="Move an existing task to another Google Task list (requires confirmation).",
+        schema=TaskMoveArgs,
+        mode="write",
+        category="tasks",
+        requires_confirmation=True,
+        field_descriptions={
+            "id": "Ordinal or title words of the task to move",
+            "list_name": "Destination Google Task list name",
+        },
     ),
     ToolSpec(
         name="reminder_create",

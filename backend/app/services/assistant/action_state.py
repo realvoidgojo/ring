@@ -36,6 +36,11 @@ ACTION_TITLES: dict[str, str] = {
     "drive_rename": "Drive file renamed",
     "drive_trash": "Drive file moved to trash",
     "task_create": "Task added",
+    "task_update": "Task updated",
+    "task_complete": "Task completed",
+    "task_reopen": "Task reopened",
+    "task_delete": "Task deleted",
+    "task_move": "Task moved",
     "reminder_create": "Reminder set",
     "memory_save": "Saved to memory",
 }
@@ -55,7 +60,7 @@ def get_user_capabilities(user_id: UUID) -> dict[str, Any]:
     if settings.database_url:
         try:
             rows = DB.query(
-                "SELECT enabled_calendar, enabled_drive, enabled_mail, refresh_token "
+                "SELECT enabled_calendar, enabled_drive, enabled_mail, enabled_tasks, refresh_token "
                 "FROM google_tokens WHERE user_id = %s",
                 (user_id,),
             )
@@ -67,6 +72,7 @@ def get_user_capabilities(user_id: UUID) -> dict[str, Any]:
         "mail": bool(row.get("enabled_mail")),
         "calendar": bool(row.get("enabled_calendar")),
         "drive": bool(row.get("enabled_drive")),
+        "tasks": bool(row.get("enabled_tasks")),
     }
     actions = []
     for item in CAPABILITY_CATALOG:
@@ -138,13 +144,17 @@ def build_execution_receipt(action: str, args: dict[str, Any], result: Any) -> d
         if name:
             details["file"] = str(name)
         summary = str(name)
-    elif action in ("task_create", "reminder_create"):
-        title = args.get("title") or ""
+    elif action in ("task_create", "task_update", "task_complete", "task_reopen", "task_move", "reminder_create"):
+        title = res.get("title") or args.get("title") or ""
         if title:
             details["title"] = str(title)
+        if res.get("due_date") or args.get("due_date"):
+            details["due"] = str(res.get("due_date") or args.get("due_date"))
+        if res.get("google_tasklist_title") or args.get("list_name"):
+            details["list"] = str(res.get("google_tasklist_title") or args.get("list_name"))
         if args.get("remind_at"):
             details["when"] = str(args["remind_at"])
-        summary = str(title)
+        summary = str(title or res.get("id") or "")
     elif action == "memory_save":
         if args.get("text"):
             details["note"] = str(args["text"])[:180]

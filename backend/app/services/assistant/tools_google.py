@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from googleapiclient.http import MediaIoBaseUpload
 import httpx
 
+from app.core.config import settings
 from app.services.assistant.planning import PERSONAL
 from app.services.assistant.registry import (
     ToolValidationError,
@@ -27,6 +28,11 @@ logger = logging.getLogger(__name__)
 
 DONE_REPLIES = {
     "task_create": "Done — added to your tasks.",
+    "task_update": "Done — updated your task.",
+    "task_complete": "Done — marked that task as completed.",
+    "task_reopen": "Done — reopened that task.",
+    "task_delete": "Done — deleted that task.",
+    "task_move": "Done — moved that task.",
     "reminder_create": "Done — your reminder is set.",
     "memory_save": "Done — saved that to your memory.",
     "mail_send": "Done — your email has been sent.",
@@ -93,6 +99,15 @@ def server_tool_context(action: str, data: object) -> str:
         size_note = f' size_bytes={data["size"]}' if data.get("size") else ""
         large_note = " too_large=true" if data.get("too_large") else ""
         return f'Tool [drive_read]: {item_id}name="{clean(data.get("name"), 80)}"{size_note}{large_note} text="{clean(data.get("text"), 3500)}"'
+    if action in ("task_list", "task_search") and isinstance(data, dict):
+        tasks = data.get("items") or []
+        items = [
+            f'{idx}. id={t.get("id", "")} title="{clean(t.get("title"), 80)}" status="{t.get("status", "todo")}" due="{t.get("due_date") or ""}" list="{clean(t.get("google_tasklist_title") or "Ring", 40)}"'
+            for idx, t in enumerate(tasks[:15], start=1)
+        ]
+        return f"Tool [{action}]: " + (" | ".join(items) if items else "no tasks found")
+    if action in ("task_create", "task_update", "task_complete", "task_reopen", "task_move") and isinstance(data, dict) and data.get("id"):
+        return f'Tool [{action}]: id={data.get("id")} title="{clean(data.get("title"), 80)}"'
     if action == "memory_search" and isinstance(data, list):
         items = [f'{idx}. {clean(m.get("text") if isinstance(m, dict) else m, 240)}' for idx, m in enumerate(data[:6], start=1)]
         return "Tool [memory_search]: " + (" | ".join(items) if items else "empty")
@@ -166,10 +181,171 @@ def _execute_personal(service, action: str, args: dict[str, str], *, embed_fn, m
             {"source": "explicit", "created_at": datetime.now(timezone.utc).isoformat()},
             embed_fn(text),
         )
-    else:
-        table = "tasks" if action == "task_create" else "reminders"
-        DB.upsert(table, {**row, **args})
+        return {"id": row["id"], "saved": True}
+    if action == "task_create":
+        if not settings.database_url:
+            return {"id": row["id"], "saved": True, "title": args["title"]}
+        from app.services.google_tasks_service import create_task_with_sync, get_task_lists_with_state
+
+        api = service.get_tasks_service()
+        target_list_id = None
+        list_name = (args.get("list_name") or "").strip()
+        if list_name and api:
+            try:
+                state = get_task_lists_with_state(service.user_id, tasks_api=api)
+                match = next(
+                    (l for l in state["lists"] if str(l.get("title") or "").strip().lower() == list_name.lower()),
+                    None,
+                )
+                if match:
+                    target_list_id = match["id"]
+            except Exception:
+                target_list_id = None
+        created = create_task_with_sync(
+            service.user_id,
+            title=args["title"],
+            description=(args.get("description") or "").strip() or None,
+            due_date=(args.get("due_date") or "").strip() or None,
+            priority=(args.get("priority") or "").strip().lower() or "medium",
+            google_tasklist_id=target_list_id,
+            tasks_api=api,
+        )
+        return {**created, "saved": True}
+    DB.upsert("reminders", {**row, **args})
     return {"id": row["id"], "saved": True}
+
+
+def _execute_tasks(service, action: str, args: dict[str, str]):
+    api = service.get_tasks_service()
+    if not settings.database_url:
+        if not api:
+            raise HTTPException(409, "Connect Google Tasks in My Apps")
+        if action == "task_lists":
+            resp = api.tasklists().list(maxResults=100).execute()
+            return {"lists": resp.get("items", []) if isinstance(resp, dict) else []}
+        if action in ("task_list", "task_search", "task_sync"):
+            lists_resp = api.tasklists().list(maxResults=100).execute()
+            tasks_resp = api.tasks().list(tasklist="@default", showCompleted=True, showHidden=True).execute()
+            if action == "task_sync":
+                return {"synced": True, "lists": lists_resp.get("items", []) if isinstance(lists_resp, dict) else []}
+            return {"synced": True, "items": tasks_resp.get("items", []) if isinstance(tasks_resp, dict) else []}
+        if action == "task_update":
+            return api.tasks().patch(tasklist="@default", task=args["id"], body={"title": args.get("title") or "Task"}).execute()
+        if action == "task_complete":
+            return api.tasks().patch(tasklist="@default", task=args["id"], body={"status": "completed"}).execute()
+        if action == "task_reopen":
+            return api.tasks().patch(tasklist="@default", task=args["id"], body={"status": "needsAction", "completed": None}).execute()
+        if action == "task_delete":
+            return api.tasks().delete(tasklist="@default", task=args["id"]).execute() or {"ok": True}
+        if action == "task_move":
+            api.tasklists().list(maxResults=100).execute()
+            return api.tasks().move(tasklist="@default", task=args["id"], destinationTasklist="@default").execute()
+        raise HTTPException(422, "Unsupported task action")
+
+    from app.services.google_tasks_service import (
+        delete_task_with_sync,
+        get_task_lists_with_state,
+        list_user_tasks,
+        sync_google_tasks,
+        update_task_with_sync,
+    )
+
+    if action == "task_lists":
+        return get_task_lists_with_state(service.user_id, tasks_api=api)
+
+    if action == "task_sync":
+        report = sync_google_tasks(service.user_id, tasks_api=api)
+        return {**report, "items": list_user_tasks(service.user_id)}
+
+    if action in ("task_list", "task_search"):
+        sync_warning = None
+        if api:
+            try:
+                sync_google_tasks(service.user_id, tasks_api=api)
+            except Exception as exc:
+                sync_warning = getattr(exc, "detail", None) or "Showing local tasks; sync failed."
+        status_arg = (args.get("status") or "").strip().lower()
+        due_arg = (args.get("due") or "").strip().lower()
+        list_name = (args.get("list_name") or "").strip().lower()
+        query = (args.get("query") or "").strip().lower()
+
+        items = list_user_tasks(service.user_id, due_filter=due_arg or None)
+        if status_arg and status_arg != "all":
+            if status_arg == "pending":
+                items = [t for t in items if t.get("status") != "done"]
+            else:
+                items = [t for t in items if t.get("status") == status_arg]
+        if list_name:
+            items = [
+                t for t in items
+                if list_name in str(t.get("google_tasklist_title") or "Ring").lower()
+            ]
+        if query:
+            terms = [w for w in re.findall(r"\w+", query) if len(w) >= 2] or [query]
+            items = [
+                t for t in items
+                if any(
+                    term in f"{t.get('title', '')} {t.get('description', '')} {t.get('google_tasklist_title', '')}".lower()
+                    for term in terms
+                )
+            ]
+        out: dict[str, Any] = {"synced": bool(api) and not sync_warning, "items": items}
+        if sync_warning:
+            out["sync_warning"] = sync_warning
+        return out
+
+    if action == "task_update":
+        updates: dict[str, Any] = {}
+        clear_due = False
+        if (args.get("title") or "").strip():
+            updates["title"] = args["title"].strip()
+        if (args.get("description") or "").strip():
+            updates["description"] = args["description"].strip()
+        if (args.get("priority") or "").strip():
+            updates["priority"] = args["priority"].strip().lower()
+        if (args.get("status") or "").strip():
+            updates["status"] = args["status"].strip().lower()
+        raw_due = (args.get("due_date") or "").strip()
+        if raw_due.lower() == "clear":
+            clear_due = True
+        elif raw_due:
+            updates["due_date"] = raw_due
+        return update_task_with_sync(
+            service.user_id,
+            args["id"],
+            updates,
+            clear_due_date=clear_due,
+            tasks_api=api,
+        )
+
+    if action == "task_complete":
+        return update_task_with_sync(service.user_id, args["id"], {"status": "done"}, tasks_api=api)
+
+    if action == "task_reopen":
+        return update_task_with_sync(service.user_id, args["id"], {"status": "todo"}, tasks_api=api)
+
+    if action == "task_delete":
+        return delete_task_with_sync(service.user_id, args["id"], tasks_api=api)
+
+    if action == "task_move":
+        if not api:
+            raise HTTPException(409, "Connect Google Tasks in Apps to move tasks between lists")
+        state = get_task_lists_with_state(service.user_id, tasks_api=api)
+        target_name = args["list_name"].strip().lower()
+        match = next(
+            (l for l in state["lists"] if str(l.get("title") or "").strip().lower() == target_name),
+            None,
+        )
+        if not match:
+            raise HTTPException(404, f"Task list '{args['list_name']}' not found")
+        return update_task_with_sync(
+            service.user_id,
+            args["id"],
+            {"google_tasklist_id": match["id"]},
+            tasks_api=api,
+        )
+
+    raise HTTPException(422, "Unsupported task action")
 
 
 def _execute_drive(service, action: str, args: dict[str, str]) -> dict:
@@ -380,4 +556,6 @@ def run_tool_action(service, action: str, args: dict[str, str], *, embed_fn, sea
         return _execute_drive(service, action, clean_args)
     if action.startswith("calendar_"):
         return _execute_calendar(service, action, clean_args)
+    if action.startswith("task_"):
+        return _execute_tasks(service, action, clean_args)
     return _execute_gmail(service, action, clean_args)

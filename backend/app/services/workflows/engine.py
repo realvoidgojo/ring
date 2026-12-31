@@ -33,7 +33,7 @@ MAX_READ_ATTEMPTS = 3
 MAX_RETRY_AFTER_SECONDS = 5.0
 READ_BACKOFF_BASE = 0.05
 
-_PROVIDER_LIMITS = {"mail": 2, "drive": 2, "calendar": 2, "memory": 2, "personal": 2}
+_PROVIDER_LIMITS = {"mail": 2, "drive": 2, "calendar": 2, "tasks": 2, "memory": 2, "personal": 2}
 _PROVIDER_SEMAPHORES: dict[str, asyncio.Semaphore] = {}
 
 
@@ -81,7 +81,7 @@ def _retry_after_delay(exc: GoogleHttpError, attempt: int) -> float | None:
 def _verify_connector_ready(user_id: UUID, action: str) -> None:
     """Re-verify Google Workspace enablement at execution time."""
     spec = get_tool_spec(action)
-    if spec.category in ("personal", "memory"):
+    if spec.category in ("personal", "memory", "tasks"):
         return
     status = GoogleService(user_id).get_status()
     flag = {
@@ -142,6 +142,19 @@ def summarize_verified_result(action: str, data: Any) -> dict[str, Any]:
             "text_length": len(data.get("text") or ""),
             "preview": str(data.get("text") or "")[:180],
         }
+    if action in ("task_list", "task_search") and isinstance(data, dict):
+        items = [
+            {
+                "id": str(t.get("id", "")),
+                "title": str(t.get("title", ""))[:120],
+                "status": str(t.get("status", "todo")),
+                "due_date": str(t.get("due_date") or ""),
+                "list": str(t.get("google_tasklist_title") or "Ring")[:60],
+            }
+            for t in (data.get("items") or [])[:15]
+            if isinstance(t, dict)
+        ]
+        return {"count": len(items), "items": items}
     if action == "memory_search" and isinstance(data, list):
         return {
             "count": len(data),
@@ -175,6 +188,12 @@ def _tool_context_from_step(step: dict[str, Any]) -> str | None:
     if action == "draft_list":
         parts = [f'{i}. id={it["id"]}' for i, it in enumerate(items, 1)]
         return "Tool [draft_list]: " + (" | ".join(parts) if parts else "empty")
+    if action in ("task_list", "task_search"):
+        parts = [
+            f'{i}. id={it["id"]} title="{it.get("title","")}" status="{it.get("status","todo")}" due="{it.get("due_date","")}" list="{it.get("list","Ring")}"'
+            for i, it in enumerate(items, 1)
+        ]
+        return f"Tool [{action}]: " + (" | ".join(parts) if parts else "no tasks found")
     if action in ("mail_read", "draft_read", "drive_read") and summary.get("id"):
         return f'Tool [{action}]: id={summary["id"]}'
     if summary.get("id"):

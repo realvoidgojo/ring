@@ -33,6 +33,8 @@ class _TimeoutRequest(Request):
             **kwargs,
         )
 
+TASKS_SCOPE = "https://www.googleapis.com/auth/tasks"
+
 SCOPES = [
     "openid",
     "https://www.googleapis.com/auth/userinfo.email",
@@ -41,6 +43,7 @@ SCOPES = [
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/drive",
     "https://www.googleapis.com/auth/gmail.modify",
+    TASKS_SCOPE,
 ]
 
 
@@ -107,6 +110,7 @@ class GoogleService:
                 "enabled_calendar": SCOPES[3] in granted or SCOPES[4] in granted,
                 "enabled_mail": SCOPES[6] in granted,
                 "enabled_drive": SCOPES[5] in granted,
+                "enabled_tasks": TASKS_SCOPE in granted,
             }
 
             from app.services.db import DatabaseService as DB
@@ -219,6 +223,9 @@ class GoogleService:
     def get_gmail_service(self):
         return self._build_service("gmail", "v1", "enabled_mail")
 
+    def get_tasks_service(self):
+        return self._build_service("tasks", "v1", "enabled_tasks")
+
     def get_status(self) -> dict:
         try:
             from app.services.db import DatabaseService as DB
@@ -226,11 +233,18 @@ class GoogleService:
             token = DB.get_google_token(str(self.user_id))
             if not token:
                 return {"connected": False}
+            scopes = set(token.get("scopes") or [])
             return {
                 "connected": True,
                 "enabled_calendar": bool(token.get("enabled_calendar", True)),
                 "enabled_drive": bool(token.get("enabled_drive", True)),
                 "enabled_mail": bool(token.get("enabled_mail", True)),
+                "enabled_tasks": bool(token.get("enabled_tasks", False)),
+                "tasks_scope_granted": TASKS_SCOPE in scopes,
+                "tasks_last_synced_at": token.get("tasks_last_synced_at"),
+                "tasks_last_sync_error": token.get("tasks_last_sync_error"),
+                "tasks_selected_list_ids": list(token.get("tasks_selected_list_ids") or []),
+                "tasks_default_list_id": token.get("tasks_default_list_id"),
             }
         except Exception as e:
             logger.error("Status check failed (%s)", type(e).__name__)
@@ -240,7 +254,7 @@ class GoogleService:
         from app.services.db import DatabaseService as DB
         from fastapi import HTTPException
 
-        keys = {"enabled_drive", "enabled_mail", "enabled_calendar"}
+        keys = {"enabled_drive", "enabled_mail", "enabled_calendar", "enabled_tasks"}
         if (
             not settings_update
             or not settings_update.keys() <= keys
@@ -255,6 +269,7 @@ class GoogleService:
             "enabled_calendar": {SCOPES[3], SCOPES[4]},
             "enabled_mail": {SCOPES[6]},
             "enabled_drive": {SCOPES[5]},
+            "enabled_tasks": {TASKS_SCOPE},
         }
         if any(
             value and not scopes.intersection(grants[key])

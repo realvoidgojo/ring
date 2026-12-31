@@ -195,13 +195,13 @@ def test_capabilities_endpoint(monkeypatch):
     monkeypatch.setattr(
         action_state.DB,
         "query",
-        lambda sql, params=(): [{"enabled_calendar": True, "enabled_drive": True, "enabled_mail": False, "refresh_token": "tok"}],
+        lambda sql, params=(): [{"enabled_calendar": True, "enabled_drive": True, "enabled_mail": False, "enabled_tasks": True, "refresh_token": "tok"}],
     )
     res = client.get("/api/assistant/capabilities")
     assert res.status_code == 200
     data = res.json()
     assert data["google_connected"] is True
-    assert data["integrations"] == {"mail": False, "calendar": True, "drive": True}
+    assert data["integrations"] == {"mail": False, "calendar": True, "drive": True, "tasks": True}
     by_action = {a["action"]: a["available"] for a in data["actions"]}
     assert by_action["mail_send"] is False
     assert by_action["calendar_create"] is True

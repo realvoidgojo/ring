@@ -1,4 +1,18 @@
-import type { AssistantCapabilities, ChatSources, Conversation, DriveCitation, DriveDocument, DriveSearchFile, ExecutionReceipt, Reminder, SourceSelection, SuggestedAction, Task } from "@/lib/types";
+import type {
+  AssistantCapabilities,
+  ChatSources,
+  Conversation,
+  DriveCitation,
+  DriveDocument,
+  DriveSearchFile,
+  ExecutionReceipt,
+  GoogleTaskList,
+  GoogleTasksSyncReport,
+  Reminder,
+  SourceSelection,
+  SuggestedAction,
+  Task,
+} from "@/lib/types";
 import { getRealUserId } from "./user";
 import { clearSession } from "./auth";
 
@@ -195,13 +209,31 @@ export async function getConversation(userId: string, id: string) {
   return apiFetch(`/api/conversations/${id}`, { headers: await getAuthHeaders(), cache: "no-store" });
 }
 
-export async function listTasks(userId: string): Promise<Task[]> {
-  return apiFetch("/api/tasks", { headers: await getAuthHeaders(), cache: "no-store" });
+export async function listTasks(
+  userId: string,
+  params?: { status?: string; tasklist_id?: string; due_filter?: string }
+): Promise<Task[]> {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set("status", params.status);
+  if (params?.tasklist_id) qs.set("tasklist_id", params.tasklist_id);
+  if (params?.due_filter) qs.set("due_filter", params.due_filter);
+  const query = qs.toString();
+  return apiFetch(query ? `/api/tasks?${query}` : "/api/tasks", {
+    headers: await getAuthHeaders(),
+    cache: "no-store",
+  });
 }
 
 export async function createTask(
   userId: string,
-  payload: { title: string; description?: string; due_date?: string; priority?: "low" | "medium" | "high" }
+  payload: {
+    title: string;
+    description?: string;
+    due_date?: string;
+    priority?: "low" | "medium" | "high";
+    status?: "todo" | "in_progress" | "done";
+    google_tasklist_id?: string;
+  }
 ) {
   return apiFetch("/api/tasks", {
     method: "POST",
@@ -210,7 +242,11 @@ export async function createTask(
   });
 }
 
-export async function patchTask(userId: string, taskId: string, payload: Partial<Task>) {
+export async function patchTask(
+  userId: string,
+  taskId: string,
+  payload: Partial<Task> & { clear_due_date?: boolean }
+) {
   return apiFetch(`/api/tasks/${taskId}`, {
     method: "PATCH",
     headers: await getAuthHeaders(),
@@ -222,6 +258,65 @@ export async function deleteTask(userId: string, taskId: string) {
   return apiFetch(`/api/tasks/${taskId}`, {
     method: "DELETE",
     headers: await getAuthHeaders()
+  });
+}
+
+export async function getGoogleTaskLists(): Promise<{
+  lists: GoogleTaskList[];
+  selected_list_ids: string[];
+  default_list_id?: string | null;
+}> {
+  return apiFetch("/api/google/tasks/lists", {
+    headers: await getAuthHeaders(),
+    cache: "no-store",
+  });
+}
+
+export async function createGoogleTaskList(title: string): Promise<GoogleTaskList> {
+  return apiFetch("/api/google/tasks/lists", {
+    method: "POST",
+    headers: await getAuthHeaders(),
+    body: JSON.stringify({ title }),
+  });
+}
+
+export async function selectGoogleTaskLists(
+  selected_list_ids: string[],
+  default_list_id?: string
+): Promise<{
+  lists: GoogleTaskList[];
+  selected_list_ids: string[];
+  default_list_id?: string | null;
+}> {
+  return apiFetch("/api/google/tasks/lists/select", {
+    method: "POST",
+    headers: await getAuthHeaders(),
+    body: JSON.stringify({ selected_list_ids, default_list_id }),
+  });
+}
+
+export async function syncGoogleTasks(): Promise<GoogleTasksSyncReport> {
+  return apiFetch("/api/google/tasks/sync", {
+    method: "POST",
+    headers: await getAuthHeaders(),
+  });
+}
+
+export async function migrateLocalTasks(): Promise<GoogleTasksSyncReport> {
+  return apiFetch("/api/google/tasks/migrate-local", {
+    method: "POST",
+    headers: await getAuthHeaders(),
+  });
+}
+
+export async function resolveTaskConflict(
+  taskId: string,
+  resolution: "keep_ring" | "use_google"
+): Promise<Task | { deleted: boolean; id: string }> {
+  return apiFetch(`/api/google/tasks/${encodeURIComponent(taskId)}/resolve`, {
+    method: "POST",
+    headers: await getAuthHeaders(),
+    body: JSON.stringify({ resolution }),
   });
 }
 

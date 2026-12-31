@@ -147,6 +147,9 @@ def requested_tools_for_message(message: str, capabilities: dict | None = None) 
     ):
         return ("drive_create",)
 
+    if re.search(r"\b(?:list|show|check|what are|pending|sync)\b.{0,40}\btasks?\b", raw, re.I):
+        return ("task_list", "task_search", "task_lists", "task_sync")
+
     prefix = r"^(?:hey ring[, ]+|ring[, ]+)?(?:(?:can|could|would|will) you )?(?:please )?"
     for action_name, pattern in PERSONAL.items():
         if re.match(prefix + pattern, raw, re.I):

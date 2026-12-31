@@ -65,7 +65,7 @@ The application runs without Supabase, Redis, Qdrant, SQLAlchemy, Alembic or a s
 1. Create a **Prisma Postgres** database in your workspace (Free plan includes 2 GB storage, `pgvector`, and no inactivity pausing). Copy its direct `postgres://` connection string.
 2. Create a Google OAuth Web Client in Google Cloud Console with two authorized redirect URIs:
    - `http://localhost:3000/auth/callback` (account creation & sign-in, identity-only scopes)
-   - `http://localhost:3000/connect/google` (optional Workspace access for Calendar, Drive, Gmail)
+   - `http://localhost:3000/connect/google` (optional Workspace access for Calendar, Drive, Gmail, Tasks)
 3. Copy [backend/.env.example](backend/.env.example) to `backend/.env` and set `DATABASE_URL`, `AUTH_SECRET`, `TOKEN_ENCRYPTION_KEY`, `FRONTEND_ORIGIN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GROQ_API_KEY`, and `GEMINI_API_KEY`.
 4. Apply the schema migration and start the backend:
 
@@ -94,7 +94,7 @@ GET `/health` checks process liveness and `GET /metrics` exposes per-route reque
 
 ### Connected apps
 
-Google account creation requests identity only (`openid`, `email`, `profile`). **My Apps → Connect Google** opens a separate Workspace consent flow. Enable Drive, Gmail and Calendar APIs in Google Cloud Console and register `http://localhost:3000/connect/google` (and the production URL). The API uses PKCE and single-use state bound to the signed-in user. Connection settings gate individual services; Disconnect removes the local token. External OAuth apps in Testing mode normally receive [seven-day refresh tokens](https://developers.google.com/identity/protocols/oauth2) for Workspace scopes.
+Google account creation requests identity only (`openid`, `email`, `profile`). **My Apps → Connect Google** opens a separate Workspace consent flow. Enable Drive, Gmail, Calendar, and Tasks APIs in Google Cloud Console and register `http://localhost:3000/connect/google` (and the production URL). The API uses PKCE and single-use state bound to the signed-in user. Connection settings gate individual services; Disconnect removes the local token (preserving local tasks). External OAuth apps in Testing mode normally receive [seven-day refresh tokens](https://developers.google.com/identity/protocols/oauth2) for Workspace scopes.
 
 `BREVO_API_KEY` and `BREVO_SENDER` are optional for on-demand email briefs.
 
@@ -104,6 +104,7 @@ Google account creation requests identity only (`openid`, `email`, `profile`). *
 | Drive | Search by name, read text or Google Docs, create a text file, rename, move to trash |
 | Gmail | Search, read, send, move to trash, list/read/create/replace/delete drafts |
 | Primary calendar | List upcoming events, create, rename, delete |
+| Tasks | List/search tasks & Google Task lists, sync two-way with Google Tasks, create, update, complete, reopen, move lists, delete |
 
 Use **Talk to Ring**. Ask for a search first, then copy the returned ID into the follow-up request. A missing recipient, ID or other required field prompts a question. The model proposes a single operation. Review every field before confirming, especially recipients and deletions. Confirm and Cancel consume the server-side proposal once (10-minute expiry).
 

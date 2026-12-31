@@ -42,7 +42,7 @@ $Site = "https://YOUR-SITE.vercel.app"
 $Region = "us-central1"
 gcloud auth login
 gcloud config set project $Project
-gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com iam.googleapis.com calendar-json.googleapis.com drive.googleapis.com gmail.googleapis.com
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com iam.googleapis.com calendar-json.googleapis.com drive.googleapis.com gmail.googleapis.com tasks.googleapis.com
 gcloud iam service-accounts create ring-runtime --display-name="Ring API"
 $Runtime = "ring-runtime@$Project.iam.gserviceaccount.com"
 ```
@@ -51,7 +51,7 @@ Use the project ID, not the display name. Keep the site origin free of trailing 
 
 ## 4. Configure Google account creation and Workspace
 
-In the same project, open [Google Auth Platform](https://console.cloud.google.com/auth/overview). Configure Branding with your support email. Set Audience to External and Testing and add yourself as a test user. Under Data Access configure identity, Calendar, Drive and Gmail permissions for the features you use. Create a **Web application** OAuth client under Clients.
+In the same project, open [Google Auth Platform](https://console.cloud.google.com/auth/overview). Configure Branding with your support email. Set Audience to External and Testing and add yourself as a test user. Under Data Access configure identity, Calendar, Drive, Gmail and Tasks (`https://www.googleapis.com/auth/tasks`) permissions for the features you use. Create a **Web application** OAuth client under Clients.
 
 Print the three exact values below. Add the first to **Authorized JavaScript origins** and the last two to **Authorized redirect URIs**.
 

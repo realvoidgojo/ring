@@ -6,7 +6,7 @@ import type { AssistantCapabilities } from "@/lib/types";
 
 const DEFAULT_CAPABILITIES: AssistantCapabilities = {
   google_connected: false,
-  integrations: { mail: false, calendar: false, drive: false },
+  integrations: { mail: false, calendar: false, drive: false, tasks: false },
   actions: [
     { action: "task_create", label: "Add task", category: "personal", prompt: "Add a task to ", available: true },
     { action: "reminder_create", label: "Set reminder", category: "personal", prompt: "Remind me to ", available: true },

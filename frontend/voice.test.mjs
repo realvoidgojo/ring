@@ -33,3 +33,16 @@ test("Vapi accepts a named function once and ignores unregistered tools", () => 
   assert.deepEqual(parse(), [{action:"mail_read",args:{id:"second"}}]);
   assert.deepEqual(parse(), []);
 });
+
+test("task tool context formats and survives turnHistory window", () => {
+  const tasksCtx = formatToolContext("task_list", {
+    items: [
+      { id: "t1", title: "Submit report", status: "todo", due_date: "2027-01-01", google_tasklist_title: "Ring" },
+    ],
+  });
+  assert.ok(tasksCtx.includes("id=t1"));
+  assert.ok(tasksCtx.includes('title="Submit report"'));
+  const history = turnHistory([tasksCtx, ...Array(80).fill("You: ping"), "You: mark it done"]);
+  assert.equal(history[0], tasksCtx);
+  assert.equal(history.at(-1), "You: mark it done");
+});

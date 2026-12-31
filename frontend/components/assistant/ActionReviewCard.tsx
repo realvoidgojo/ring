@@ -31,6 +31,11 @@ const ACTION_REVIEW_LABELS: Record<string, { title: string; confirm: string }> =
   drive_rename: { title: "Rename Drive file", confirm: "Rename file" },
   drive_trash: { title: "Move file to trash", confirm: "Move to trash" },
   task_create: { title: "Add task", confirm: "Add task" },
+  task_update: { title: "Update task", confirm: "Save task" },
+  task_complete: { title: "Complete task", confirm: "Mark complete" },
+  task_reopen: { title: "Reopen task", confirm: "Reopen task" },
+  task_delete: { title: "Delete task", confirm: "Delete task" },
+  task_move: { title: "Move task", confirm: "Move task" },
   reminder_create: { title: "Set reminder", confirm: "Set reminder" },
   memory_save: { title: "Save to memory", confirm: "Save note" },
 };
@@ -41,10 +46,31 @@ const DESTRUCTIVE_ACTIONS = new Set([
   "draft_delete",
   "drive_trash",
   "calendar_delete",
+  "task_delete",
 ]);
 
-const EDITABLE_KEYS = new Set(["to", "subject", "body", "name", "start", "end", "title", "remind_at", "text"]);
-const MULTILINE_KEYS = new Set(["body", "text"]);
+const EDITABLE_KEYS = new Set([
+  "to",
+  "subject",
+  "body",
+  "name",
+  "start",
+  "end",
+  "title",
+  "description",
+  "due_date",
+  "priority",
+  "status",
+  "list_name",
+  "remind_at",
+  "text",
+]);
+const MULTILINE_KEYS = new Set(["body", "text", "description"]);
+
+const OPTIONAL_KEYS_BY_ACTION: Record<string, Set<string>> = {
+  task_create: new Set(["description", "due_date", "priority", "list_name"]),
+  task_update: new Set(["title", "description", "due_date", "priority", "status"]),
+};
 
 const FIELD_LABELS: Record<string, string> = {
   to: "To",
@@ -54,6 +80,11 @@ const FIELD_LABELS: Record<string, string> = {
   start: "Start",
   end: "End",
   title: "Title",
+  description: "Notes",
+  due_date: "Due date",
+  priority: "Priority",
+  status: "Status",
+  list_name: "List",
   remind_at: "Remind at",
   text: "Note",
 };
@@ -83,10 +114,13 @@ export function ActionReviewCard({
   };
 
   const entries = Object.entries(draftArgs);
+  const optionalKeys = OPTIONAL_KEYS_BY_ACTION[proposal.action];
   const toValue = (draftArgs.to ?? "").trim();
   const hasToField = Object.prototype.hasOwnProperty.call(draftArgs, "to");
   const invalidTo = hasToField && (!toValue || !EMAIL_PATTERN.test(toValue));
-  const missingRequired = entries.some(([k, v]) => EDITABLE_KEYS.has(k) && !String(v || "").trim());
+  const missingRequired = entries.some(
+    ([k, v]) => EDITABLE_KEYS.has(k) && !optionalKeys?.has(k) && !String(v || "").trim()
+  );
 
   return (
     <div className="w-full rounded-xl border border-zinc-700 bg-zinc-900/90 p-4 space-y-3">
@@ -111,7 +145,8 @@ export function ActionReviewCard({
           }
 
           const isMultiline = MULTILINE_KEYS.has(key);
-          const isInvalid = (key === "to" && invalidTo) || !String(value || "").trim();
+          const isOptional = optionalKeys?.has(key) ?? false;
+          const isInvalid = (key === "to" && invalidTo) || (!isOptional && !String(value || "").trim());
 
           return (
             <div key={key} className="space-y-1">
