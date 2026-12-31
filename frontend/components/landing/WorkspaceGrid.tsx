@@ -41,14 +41,14 @@ export default function WorkspaceGrid() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-10">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-8 sm:gap-10">
           {apps.map((app) => {
             const Icon = app.icon;
             return (
-              <div key={app.name} className="space-y-3">
+              <div key={app.name} className="space-y-2 sm:space-y-3">
                 <Icon className="w-5 h-5 text-ring-green" strokeWidth={1.6} />
-                <h3 className="text-base font-semibold text-white">{app.name}</h3>
-                <p className="text-sm text-white/55 leading-relaxed">
+                <h3 className="text-sm sm:text-base font-semibold text-white">{app.name}</h3>
+                <p className="text-xs sm:text-sm text-white/55 leading-relaxed">
                   {app.description}
                 </p>
               </div>

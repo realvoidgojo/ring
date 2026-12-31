@@ -55,8 +55,43 @@ export default function ComparisonTable() {
           </p>
         </div>
 
-        <div className="overflow-x-auto border border-white/[0.08] rounded-xl bg-ringcard">
-          <table className="w-full text-left border-collapse min-w-[680px]">
+        {/* Compact mobile cards (no horizontal scroll clipping) */}
+        <div className="md:hidden space-y-3">
+          {rows.map((row) => (
+            <div
+              key={row.capability}
+              className="rounded-xl border border-white/[0.08] bg-ringcard overflow-hidden"
+            >
+              <div className="px-4 py-2.5 border-b border-white/[0.06] text-[11px] font-mono uppercase tracking-wider text-white/60">
+                {row.capability}
+              </div>
+              <div className="divide-y divide-white/[0.05] text-xs">
+                <div className="px-4 py-2.5 bg-ring-green/[0.06] flex items-baseline justify-between gap-4">
+                  <span className="font-mono uppercase tracking-wider text-[10px] text-ring-green shrink-0">
+                    Ring
+                  </span>
+                  <span className="text-white font-medium text-right">{row.ring}</span>
+                </div>
+                <div className="px-4 py-2 flex items-baseline justify-between gap-4">
+                  <span className="font-mono uppercase tracking-wider text-[10px] text-white/40 shrink-0">
+                    Gemini
+                  </span>
+                  <span className="text-white/55 text-right">{row.gemini}</span>
+                </div>
+                <div className="px-4 py-2 flex items-baseline justify-between gap-4">
+                  <span className="font-mono uppercase tracking-wider text-[10px] text-white/40 shrink-0">
+                    Mem / Notion
+                  </span>
+                  <span className="text-white/55 text-right">{row.mem}</span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Full desktop comparison table */}
+        <div className="hidden md:block overflow-x-auto border border-white/[0.08] rounded-xl bg-ringcard">
+          <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-white/[0.08]">
                 <th className="py-5 px-5 text-[11px] font-mono uppercase tracking-[0.2em] text-white/40">
