@@ -1,12 +1,19 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import get_current_user_id
 from app.schemas.drive_sources import ChatSources, DriveDocument, DriveFile, SourceSelection
-from app.services.drive_sources import document, read_sources, save_sources, stage
+from app.services.drive_sources import discover, document, read_sources, save_sources, stage
 
 router = APIRouter()
+
+
+@router.get("/drive/sources")
+def search_sources(query: str = Query("", max_length=512),
+                   page_token: str | None = Query(None, max_length=4096),
+                   user_id: UUID = Depends(get_current_user_id)):
+    return discover(user_id, query, page_token)
 
 
 @router.post("/drive/sources", response_model=DriveDocument)

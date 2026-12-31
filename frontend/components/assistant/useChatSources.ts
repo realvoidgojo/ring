@@ -322,6 +322,7 @@ export function useChatSources({
         file_id: f.id,
         name: f.name,
         mime_type: f.mimeType,
+        label: f.label,
         web_link: null,
         modified_time: new Date().toISOString(),
         status: "pending",

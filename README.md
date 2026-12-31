@@ -12,6 +12,27 @@ Run the backend migrations including 009_usage.sql before deploying. Set USAGE_O
 
 Open /dashboard/usage for personal history starting at deployment. One chat request groups model calls made during one Ring request. A session ends after 30 idle minutes. Counts reflect provider-reported tokens, with missing usage flagged. List-price estimates exclude other services, free allowances and discounts. Only the configured owner sees shared Groq tokens per minute and requests per day, as observed on recent provider responses. Countdown expiry requires another response to confirm capacity. No daily token balance is inferred from those headers.
 
+## Google Drive documents
+
+From **Add sources**, select up to 20 documents. Ring filters the picker and rechecks file type, download permission and version on the server. Use **Show more files** to continue a search. A failed document can be retried or removed individually.
+
+| Input | Location in an answer |
+| --- | --- |
+| Google Docs, DOCX, Markdown, ODT | Section heading when available |
+| Google Slides, PPTX, ODP | Slide number |
+| Google Sheets, XLSX, XLS, ODS | Worksheet and cell range |
+| CSV, TSV | Data row range |
+| PDF | Physical page |
+| TXT, RTF | Document |
+
+Native Docs, Sheets and Slides export to DOCX, XLSX and PPTX. Spreadsheet indexing includes nonempty worksheets and cached values. Ring does not calculate formulas or guarantee exact spreadsheet aggregations. Refresh older sources to rebuild their index with the new parser.
+
+Uploads are limited to 25 MiB, PDFs to 5 MiB and 50 pages, and Workspace exports to 10 MiB. Other limits include 50,000 rows per workbook, 512 columns, 24,000 tokens and 64 chunks per document. The first limit reached applies. The parser subprocess has a 60-second timeout within the existing 90-second indexing deadline. Only two indexing jobs run per backend process. No additional vector store or migration is needed.
+
+### Optional legacy conversion
+
+On a dedicated Docker-capable worker, build the local image with `docker build -t ring-office-converter:1 backend/legacy-converter`. Set `RING_OFFLINE_OFFICE=1` before starting the backend. The picker only offers binary DOC and PPT when the image is installed. A disposable container uses a read-only root filesystem, a temporary working directory and no network. Never expose a Docker socket to the conversion container. Standard Cloud Run deployments leave this feature off. XLS uses a separate reader and does not need Docker.
+
 ## Portfolio demo
 
 Deploy **frontend** as a Next.js project on Vercel and share **/demo**. No environment variables, database, microphone, OAuth client, billing account or API key are required for the typed walkthrough. The page is prerendered. It asks for an email subject, recipient and body, then previews a draft. Replies are scripted. Confirmation keeps the sample in component state until navigation or reload. No mail is sent. Use fictional details. Optional browser speech can use an online recognition provider.

@@ -2,7 +2,7 @@
 
 import { AlertCircle, ExternalLink, File, FileText, Loader2, RefreshCw, X } from "lucide-react";
 import type { DriveDocument } from "@/lib/types";
-import { getDriveFileTypeLabel, isValidDriveUrl } from "./driveSourceUtils";
+import { isValidDriveUrl } from "./driveSourceUtils";
 
 type SourceChipProps = {
   document: DriveDocument;
@@ -17,7 +17,7 @@ export function SourceChip({ document, locked, onRefresh, onRemove }: SourceChip
   const isFailed = document.status === "failed";
   const isPdf = document.mime_type === "application/pdf";
   const openUrl = isValidDriveUrl(document.web_link) ? document.web_link : null;
-  const typeLabel = getDriveFileTypeLabel(document.mime_type);
+  const typeLabel = document.label || "Document";
 
   const chipStyle = isFailed
     ? "border-red-500/40 bg-red-500/10 text-red-100"

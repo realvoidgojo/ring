@@ -13,11 +13,12 @@ import tiktoken
 
 from app.services.embeddings import embed_text
 
-DOC = "application/vnd.google-apps.document"
-PDF = "application/pdf"
-TEXT = "text/plain"
-FORMATS = {DOC, PDF, TEXT}
-MAX_BYTES = 5 * 1024 * 1024
+from app.services.document_parsers import parse, ParseFailure
+from app.services.document_parsers.registry import DOC, PDF, TEXT, FORMATS
+
+MAX_BYTES = 25 * 1024 * 1024
+MAX_EXPORT = 10 * 1024 * 1024
+MAX_PDF = 5 * 1024 * 1024
 MAX_PAGES = 50
 MAX_TOKENS = 24_000
 MAX_CHUNKS = 64
@@ -46,38 +47,57 @@ def token_count(text):
 
 def download(drive, metadata):
     kind = metadata["mimeType"]
-    if kind != DOC and int(metadata.get("size") or 0) > MAX_BYTES:
-        raise IndexFailure("File exceeds the 5 MiB download limit.")
+    fmt = FORMATS[kind]
+    maximum = MAX_EXPORT if fmt.export else MAX_PDF if kind == PDF else MAX_BYTES
+    error = ("Google Workspace export exceeds 10 MB. Split the file and retry." if fmt.export
+             else f"File exceeds the {maximum // 1024**2} MiB download limit.")
+    if not fmt.export and int(metadata.get("size") or 0) > maximum:
+        raise IndexFailure(error)
     files = drive.files()
-    if kind == DOC:
-        request = files.export_media(fileId=metadata["id"], mimeType=TEXT)
+    if fmt.export:
+        request = files.export_media(fileId=metadata["id"], mimeType=fmt.export)
     else:
         request = files.get_media(fileId=metadata["id"], supportsAllDrives=True)
-        # Request one byte past the limit so an oversized response cannot look complete.
-        request.headers["Range"] = f"bytes=0-{MAX_BYTES}"
-    raw = request.execute()
-    if len(raw) > MAX_BYTES:
-        raise IndexFailure("File exceeds the 5 MiB download limit.")
-    if kind != DOC and metadata.get("size") and len(raw) != int(metadata["size"]):
+        request.headers["Range"] = f"bytes=0-{maximum}"
+    try:
+        raw = request.execute()
+    except Exception as exc:
+        if fmt.export and ("exportSizeLimitExceeded" in str(exc) or "too large" in str(exc).lower()):
+            raise IndexFailure(error) from None
+        raise
+    if len(raw) > maximum:
+        raise IndexFailure(error)
+    if not fmt.export and metadata.get("size") and len(raw) != int(metadata["size"]):
         raise IndexFailure("Incomplete Drive download. Refresh and retry.")
     return raw
 
 
-def _pages(raw, kind):
-    if kind != PDF:
+def _pages(raw, kind, deadline):
+    fmt = FORMATS[kind]
+    if kind not in (PDF, TEXT):
         try:
-            yield None, raw.decode("utf-8-sig")
+            yield from parse(raw, fmt.ext, deadline - monotonic())
+        except ParseFailure as exc:
+            raise IndexFailure(str(exc)) from None
+        return
+    if kind == TEXT:
+        if raw.startswith((b"PK\x03\x04", b"MZ", b"%PDF-", b"\x89PNG")):
+            raise IndexFailure("This file does not contain plain text.")
+        try:
+            yield None, None, raw.decode("utf-8-sig")
         except UnicodeDecodeError:
             raise IndexFailure("Save the text file as UTF-8 and retry.") from None
         return
     try:
+        if b"%PDF-" not in raw[:1024]:
+            raise IndexFailure("Could not read this PDF. Invalid signature.")
         reader = PdfReader(BytesIO(raw))
         if reader.is_encrypted:
             raise IndexFailure("Password-protected PDFs are unsupported.")
         if len(reader.pages) > MAX_PAGES:
             raise IndexFailure("PDF exceeds the 50-page limit.")
         for number, page in enumerate(reader.pages, 1):
-            yield number, page.extract_text() or ""
+            yield number, None, page.extract_text() or ""
     except IndexFailure:
         raise
     except Exception:
@@ -87,7 +107,8 @@ def _pages(raw, kind):
 def extract(raw, metadata, deadline):
     pages = []
     total = 0
-    for number, text in _pages(raw, metadata["mimeType"]):
+    check_time(deadline)
+    for number, heading, text in _pages(raw, metadata["mimeType"], deadline):
         check_time(deadline)
         text = text.strip()
         if not text:
@@ -101,18 +122,19 @@ def extract(raw, metadata, deadline):
         if total > MAX_TOKENS:
             raise IndexFailure("File exceeds the 24,000-token limit.")
         pages.append(Document(page_content=text, metadata={
+            "heading": heading, "parser_version": 2,
             "file_id": metadata["id"], "name": metadata["name"], "mime_type": metadata["mimeType"],
             "link": metadata.get("webViewLink"), "page": number,
         }))
     if not pages:
-        raise IndexFailure("No readable text found. Scanned PDFs need OCR before indexing.")
+        raise IndexFailure("No readable content found. Scanned PDFs need OCR before indexing.")
     return pages
 
 
 def fingerprint(pages):
     # Include page boundaries for citations, exclude the mutable title and link.
-    content = [(page.metadata["page"], page.page_content) for page in pages]
-    return hashlib.sha256(json.dumps(content, ensure_ascii=False).encode()).hexdigest()
+    content = [(p.metadata.get("parser_version"), p.metadata["page"], p.metadata.get("heading"), p.page_content) for p in pages]
+    return "v2:" + hashlib.sha256(json.dumps(content, ensure_ascii=False).encode()).hexdigest()
 
 
 def split_pages(pages):

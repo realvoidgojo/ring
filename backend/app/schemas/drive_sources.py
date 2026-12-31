@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, computed_field
 
 
 class DriveFile(BaseModel):
@@ -19,6 +19,13 @@ class DriveDocument(DriveFile):
     status: str
     error: str | None
     indexed_at: datetime | None
+
+    @computed_field
+    @property
+    def label(self) -> str:
+        from app.services.document_parsers.registry import FORMATS
+        fmt = FORMATS.get(self.mime_type)
+        return fmt.label if fmt else "Document"
 
 
 class SourceSelection(BaseModel):

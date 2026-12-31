@@ -174,7 +174,7 @@ def _clean(text, valid):
 
 
 def _passages(docs):
-    return [{"id": i, "name": doc.metadata["name"], "page": doc.metadata["page"], "text": doc.page_content}
+    return [{"id": i, "name": doc.metadata["name"], "page": doc.metadata["page"], "heading": doc.metadata.get("heading"), "text": doc.page_content}
             for i, doc in docs.items()]
 
 

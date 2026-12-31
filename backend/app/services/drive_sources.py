@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.schemas.conversations import ConversationCreate
 from app.schemas.drive_sources import ChatSources, DriveDocument, SourceSelection
 from app.services import drive_indexing as indexing
+from app.services.document_parsers.registry import query_for, resolve
 from app.services.conversation_pipeline import summarize_transcript
 from app.services.db import DatabaseService as DB
 from app.services.google_service import GoogleService
@@ -59,9 +60,35 @@ def _metadata(drive, owner, connection, file_id):
         DB.execute("DELETE FROM drive_documents WHERE user_id=%s AND connection_id=%s AND file_id=%s",
                    (owner, connection, file_id))
         raise HTTPException(404, "Drive file unavailable")
-    if data["mimeType"] not in indexing.FORMATS:
-        raise HTTPException(415, "Choose a Google Doc, PDF, or plain text file")
-    return data
+    fmt = resolve(data)
+    if not fmt:
+        raise HTTPException(415, "Unsupported document type. Choose a supported document, sheet or presentation.")
+    return {**data, "mimeType": fmt.mime}
+
+
+def discover(owner, query, page_token=None):
+    _require_feature_enabled()
+    drive = _drive(owner)
+    files = []
+    # Google can return empty pages, and generic binary MIME results need extension checks.
+    for _ in range(4):
+        try:
+            page = drive.files().list(
+                q=query_for(query), pageSize=50, pageToken=page_token,
+                orderBy="modifiedTime desc", supportsAllDrives=True, includeItemsFromAllDrives=True,
+                fields="nextPageToken,files(id,name,mimeType,capabilities(canDownload))",
+            ).execute()
+        except Exception:
+            raise HTTPException(502, "Could not search Drive. Retry the search.") from None
+        for item in page.get("files", []):
+            fmt = resolve(item)
+            if fmt and item.get("capabilities", {}).get("canDownload", True):
+                files.append(dict(id=item["id"], name=item["name"], mimeType=fmt.mime,
+                                  label=fmt.label, group=fmt.group))
+        page_token = page.get("nextPageToken")
+        if files or not page_token:
+            break
+    return {"files": files, "nextPageToken": page_token}
 
 
 def _drive(owner):
@@ -93,7 +120,9 @@ def _claim(owner, connection, data, attempt):
         modified = datetime.fromisoformat(data["modifiedTime"])
         if row["modified_time"] > modified:
             raise HTTPException(409, "Drive version changed. Retry refresh.")
-        if row["status"] == "ready" and row["modified_time"] == modified and row["mime_type"] == data["mimeType"]:
+        if (row["status"] == "ready" and row["modified_time"] == modified
+                and row["mime_type"] == data["mimeType"]
+                and (row["content_hash"] or "").startswith("v2:")):
             return row
         return conn.execute("""
             UPDATE drive_documents SET status='indexing', error=NULL, index_started_at=now(), index_attempt=%s,

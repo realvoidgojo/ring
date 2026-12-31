@@ -22,9 +22,15 @@ def test_pdf_retains_late_passages_and_physical_pages():
 
 def test_docs_export_overlap_and_utf8():
     drive = MagicMock()
-    drive.files().export_media().execute.return_value = b"\xef\xbb\xbf" + b"example " * 1920
+    from io import BytesIO
+    from docx import Document
+    doc = Document()
+    doc.add_paragraph("example " * 1920)
+    out = BytesIO()
+    doc.save(out)
+    drive.files().export_media().execute.return_value = out.getvalue()
     raw = index.download(drive, {"id": "g", "mimeType": index.DOC})
-    drive.files().export_media.assert_called_with(fileId="g", mimeType=index.TEXT)
+    drive.files().export_media.assert_called_with(fileId="g", mimeType=index.FORMATS[index.DOC].export)
     pages = extract(raw, index.DOC)
     assert pages[0].page_content.startswith("example")
     chunks = index.split_pages(pages)

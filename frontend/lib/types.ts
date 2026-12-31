@@ -53,12 +53,15 @@ export type ConversationMessage = {
 };
 
 export type DriveSearchFile = {
+  group: "document" | "slide" | "sheet";
+  label: string;
   id: string;
   name: string;
   mimeType: string;
 };
 
 export type DriveDocument = {
+  label?: string;
   id: string;
   file_id: string;
   name: string;

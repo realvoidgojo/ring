@@ -88,11 +88,15 @@ export async function listConversations(userId: string): Promise<Conversation[]>
 
 export function searchDriveSources(
   query: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  pageToken?: string
 ): Promise<{
   files: DriveSearchFile[];
+  nextPageToken?: string | null;
 }> {
-  return apiFetch("/api/google/drive/search?query=" + encodeURIComponent(query), {
+  const params = new URLSearchParams({ query });
+  if (pageToken) params.set("page_token", pageToken);
+  return apiFetch("/api/drive/sources?" + params.toString(), {
     cache: "no-store",
     signal,
   });

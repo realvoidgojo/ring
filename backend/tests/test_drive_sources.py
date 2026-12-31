@@ -507,3 +507,57 @@ def test_stream_cannot_bypass_tool_policy(grounded, monkeypatch):
     assert result[-1][0] == "done"
     assert "action" not in result[-1][1] and not result[-1][1]["citations"]
     reserve.assert_not_called()
+
+
+@pytest.mark.parametrize("kind,expected", [
+    ("spreadsheet", "Revenue · A2:B2"),
+    ("presentation", "Slide 2 · Plan"),
+])
+def test_corporate_export_to_citation(session, monkeypatch, kind, expected):
+    from io import BytesIO
+    from openpyxl import Workbook
+    from pptx import Presentation
+    client, user, _, metadata = session
+    monkeypatch.setattr(settings, "groq_api_key", "fake")
+    metadata["mimeType"] = "application/vnd.google-apps." + kind
+    if kind == "spreadsheet":
+        file = Workbook()
+        file.active.title = "Overview"
+        file.active.append(["System"])
+        sheet = file.create_sheet("Revenue")
+        sheet.append(["Department", "Sales"])
+        sheet.append(["Alpine", 963])
+    else:
+        file = Presentation()
+        file.slides.add_slide(file.slide_layouts[6])
+        slide = file.slides.add_slide(file.slide_layouts[1])
+        slide.shapes.title.text = "Plan"
+        slide.placeholders[1].text = "Alpine sales were 963"
+    out = BytesIO()
+    file.save(out)
+    drive = drive_sources._drive(user.id)
+    drive.files().export_media().execute.return_value = out.getvalue()
+    doc = register(client)
+    assert register(client) == doc
+    assert drive.files().export_media().execute.call_count == 1
+    chat = client.post(CHATS, json=first_message(doc)).json()["conversation"]["id"]
+    monkeypatch.setattr(drive_evidence, "embed_text", lambda _: [0.1] * 768)
+    model = AsyncMock(return_value=ProviderTurn("Alpine sales were 963 [1]."))
+    monkeypatch.setattr(GroqAssistantAdapter, "complete_turn", model)
+    answer = client.post("/api/assistant/turn", json={
+        "conversation_id": chat, "message": "What were Alpine sales?"
+    }).json()
+    assert answer["citations"][0]["heading"] == expected
+    assert expected in model.await_args.args[0][1]["content"]
+
+
+def test_source_limit_and_unsupported_files(session):
+    client, user, _, meta = session
+    assert client.post(CHATS, json={"transcript": "sample", "extract": False,
+        "sources": {"document_ids": [str(uuid4()) for _ in range(21)], "enabled": True,
+                    "request_id": str(uuid4())}}).status_code == 422
+    for suffix, mime in [("mp4","video/mp4"), ("rar","application/octet-stream"), ("zip","application/zip")]:
+        meta.update(name="test."+suffix, mimeType=mime)
+        drive_sources._drive(user.id).files().list().execute.return_value = {"files":[dict(meta,id="f")]}
+        assert client.get(BASE, params={"query":meta["name"]}).json()["files"] == []
+        assert client.post(BASE, json={"file_id":"f"}).status_code == 415

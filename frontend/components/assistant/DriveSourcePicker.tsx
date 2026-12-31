@@ -2,14 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, File, FileText, Folder, Loader2, Search, Table, X } from "lucide-react";
+import { Check, File, FileText, Presentation, Loader2, Search, Table, X } from "lucide-react";
 import { searchDriveSources } from "@/lib/api";
 import type { DriveDocument, DriveSearchFile } from "@/lib/types";
 import {
   formatSourceError,
-  getDriveFileTypeLabel,
   isDriveDisconnectedError,
-  isSupportedDriveMime,
   MAX_CHAT_SOURCES,
 } from "./driveSourceUtils";
 
@@ -29,6 +27,7 @@ export function DriveSourcePicker({
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<DriveSearchFile[]>([]);
   const [selected, setSelected] = useState<Map<string, DriveSearchFile>>(new Map());
+  const [nextPage, setNextPage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [disconnected, setDisconnected] = useState(false);
   const [error, setError] = useState("");
@@ -44,20 +43,28 @@ export function DriveSourcePicker({
 
   const remainingSlots = Math.max(0, MAX_CHAT_SOURCES - attachedDocuments.length);
 
-  const runSearch = useCallback(async (searchText: string) => {
+  const runSearch = useCallback(async (searchText: string, pageToken?: string) => {
     activeAbortRef.current?.abort();
     const ctrl = new AbortController();
     activeAbortRef.current = ctrl;
     const reqId = ++requestIdRef.current;
 
+    if (!pageToken) {
+      setNextPage(null);
+      setFiles([]);
+    }
     setLoading(true);
     setError("");
     setDisconnected(false);
 
     try {
-      const data = await searchDriveSources(searchText.trim(), ctrl.signal);
+      const data = await searchDriveSources(searchText.trim(), ctrl.signal, pageToken);
       if (ctrl.signal.aborted || reqId !== requestIdRef.current) return;
-      setFiles(Array.isArray(data?.files) ? data.files : []);
+      const incoming = data.files.filter(file => file.label && file.group);
+      setNextPage(data.nextPageToken ?? null);
+      setFiles(previous => Array.from(new Map(
+        [...(pageToken ? previous : []), ...incoming].map(file => [file.id, file])
+      ).values()));
     } catch (err: any) {
       if (err?.name === "AbortError" || ctrl.signal.aborted || reqId !== requestIdRef.current) {
         return;
@@ -115,7 +122,7 @@ export function DriveSourcePicker({
   if (!isOpen) return null;
 
   const toggleFile = (file: DriveSearchFile) => {
-    if (!isSupportedDriveMime(file.mimeType) || attachedIds.has(file.id)) return;
+    if (attachedIds.has(file.id)) return;
     setSelected((prev) => {
       const next = new Map(prev);
       if (next.has(file.id)) {
@@ -133,13 +140,9 @@ export function DriveSourcePicker({
     onClose();
   };
 
-  const renderIcon = (mimeType: string) => {
-    if (mimeType === "application/vnd.google-apps.folder") {
-      return <Folder className="h-4 w-4 text-zinc-500" />;
-    }
-    if (mimeType === "application/vnd.google-apps.spreadsheet") {
-      return <Table className="h-4 w-4 text-zinc-500" />;
-    }
+  const renderIcon = ({ group, mimeType }: DriveSearchFile) => {
+    if (group === "slide") return <Presentation className="h-4 w-4 text-zinc-300" />;
+    if (group === "sheet") return <Table className="h-4 w-4 text-zinc-300" />;
     if (mimeType === "application/pdf") {
       return <File className="h-4 w-4 text-zinc-300" />;
     }
@@ -210,19 +213,25 @@ export function DriveSourcePicker({
                   ref={searchInputRef}
                   type="search"
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => {
+                    activeAbortRef.current?.abort();
+                    setNextPage(null);
+                    setFiles([]);
+                    setLoading(true);
+                    setQuery(e.target.value);
+                  }}
                   aria-label="Search Google Drive"
                   placeholder="Search Google Drive"
                   className="w-full rounded-xl border border-zinc-700/80 bg-zinc-900 py-2 pl-9 pr-3 text-sm text-white placeholder:text-zinc-500 focus:border-ringaccent focus:outline-none"
                 />
               </div>
               <p className="text-xs text-zinc-400">
-                Google Docs, text-based PDFs, and plain text files.
+                Documents, presentations, spreadsheets and text files.
               </p>
             </div>
 
             <div className="ring-scroll flex-1 min-h-56 max-h-80 overflow-y-auto px-2 py-2">
-              {loading ? (
+              {loading && !files.length ? (
                 <div className="flex h-44 items-center justify-center gap-2 text-xs text-zinc-400">
                   <Loader2 className="h-4 w-4 animate-spin text-ringaccent" />
                   Searching Drive…
@@ -241,23 +250,22 @@ export function DriveSourcePicker({
               ) : files.length === 0 ? (
                 <div className="flex h-44 items-center justify-center px-4 text-center text-xs text-zinc-400">
                   {query.trim()
-                    ? `No files matched "${query.trim()}".`
-                    : "No files found in Google Drive."}
+                    ? `No supported files matched "${query.trim()}".`
+                    : "No supported files found in Google Drive."}
                 </div>
               ) : (
                 <ul className="space-y-1">
                   {files.map((file) => {
-                    const supported = isSupportedDriveMime(file.mimeType);
                     const alreadyAdded = attachedIds.has(file.id);
                     const isChecked = selected.has(file.id);
                     const limitReached = !isChecked && selected.size >= remainingSlots;
-                    const disabled = !supported || alreadyAdded || limitReached;
-                    const typeLabel = getDriveFileTypeLabel(file.mimeType);
+                    const disabled = alreadyAdded || limitReached;
+                    const typeLabel = file.label;
 
                     return (
                       <li key={file.id}>
                         <label
-                          className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-colors duration-150 ${
+                          className={`flex items-center gap-3 rounded-xl focus-within:ring-1 focus-within:ring-ringaccent px-3 py-2.5 text-sm transition-colors duration-150 ${
                             disabled
                               ? "cursor-not-allowed opacity-55"
                               : "cursor-pointer hover:bg-zinc-900"
@@ -284,7 +292,7 @@ export function DriveSourcePicker({
                           </span>
 
                           <span className="shrink-0" aria-hidden="true">
-                            {renderIcon(file.mimeType)}
+                            {renderIcon(file)}
                           </span>
 
                           <div className="min-w-0 flex-1">
@@ -294,9 +302,7 @@ export function DriveSourcePicker({
                             <p className="text-xs text-zinc-400">
                               {alreadyAdded
                                 ? `${typeLabel} · Added`
-                                : supported
-                                  ? typeLabel
-                                  : `${typeLabel} · Unsupported format`}
+                                : typeLabel}
                             </p>
                           </div>
                         </label>
@@ -304,6 +310,12 @@ export function DriveSourcePicker({
                     );
                   })}
                 </ul>
+              )}
+              {nextPage && !error && (
+                <button type="button" disabled={loading} onClick={() => void runSearch(query, nextPage)}
+                  className="block w-full rounded-lg py-3 text-xs font-medium text-ringaccent hover:bg-zinc-900">
+                  {loading ? "Loading…" : "Show more files"}
+                </button>
               )}
             </div>
 
