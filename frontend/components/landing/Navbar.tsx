@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Wordmark from "@/components/Wordmark";
 
 const GITHUB_URL = "https://github.com/realvoidgojo/ring";
 
@@ -9,8 +10,8 @@ export default function Navbar() {
     <nav className="fixed top-0 left-0 right-0 z-50 bg-black/75 backdrop-blur-md border-b border-white/[0.06]">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
         <Link href="/" className="flex items-center gap-2 text-xl font-bold text-white tracking-tight shrink-0">
-          <span>Ring</span>
-          <span className="px-1.5 py-[3px] text-[9px] leading-none font-mono font-medium uppercase tracking-[0.14em] rounded-[4px] border border-white/[0.12] bg-white/[0.04] text-white/55">
+          <Wordmark />
+          <span className="hidden sm:inline px-1.5 py-[3px] text-[9px] leading-none font-mono font-medium uppercase tracking-[0.14em] rounded-[4px] border border-white/[0.12] bg-white/[0.04] text-white/55">
             Beta
           </span>
         </Link>

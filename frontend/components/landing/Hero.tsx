@@ -2,105 +2,39 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { motion } from "framer-motion";
-import HeroDitherBg from "@/components/landing/HeroDitherBg";
+import robot from "@/assets/robot_hand_left.webp";
+import human from "@/assets/human_hand_right.webp";
+import HeroDitherBg from "./HeroDitherBg";
+import Ring3D from "./Ring3D";
 
 export default function Hero() {
   return (
-    <section className="relative min-h-screen flex flex-col items-center justify-center pt-20 bg-black overflow-hidden">
+    <section className="relative flex min-h-[90svh] flex-col items-center justify-center overflow-hidden bg-black pt-28 sm:min-h-svh sm:pt-32">
       <HeroDitherBg />
-
-      {/* Top Content: Headline & Subheadline */}
-      <div className="container mx-auto px-6 text-center z-20 mb-4">
-        <motion.h1
-          initial="hidden"
-          animate="visible"
-          variants={{
-            hidden: { opacity: 0 },
-            visible: {
-              opacity: 1,
-              transition: {
-                staggerChildren: 0.12,
-                delayChildren: 0.3,
-              },
-            },
-          }}
-          className="text-4xl md:text-8xl font-bold text-white mb-6 tracking-tight flex flex-wrap justify-center gap-x-4"
-        >
-          {"Your Memory Co-Pilot".split(" ").map((word, i) => (
-            <motion.span
-              key={i}
-              variants={{
-                hidden: { opacity: 0, y: 30 },
-                visible: { opacity: 1, y: 0, transition: { duration: 0.8, ease: [0.21, 0.47, 0.32, 0.98] } },
-              }}
-            >
-              {word}
-            </motion.span>
-          ))}
-        </motion.h1>
-
-        <motion.p
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 1, delay: 1.2 }}
-          className="text-sm md:text-xl text-white/60 mb-12 tracking-wide leading-relaxed max-w-3xl mx-auto font-mono"
-        >
-          Capture conversations naturally. <br className="hidden md:block" />
+      <div className="relative z-10 px-4 text-center">
+        <h1 className="text-[clamp(2.75rem,11vw,4rem)] font-bold leading-[1.04] tracking-[-0.05em] text-white sm:text-[min(8vw,7rem)]">
+          Your Memory <span className="whitespace-nowrap">Co-Pilot</span>
+        </h1>
+        <p className="mt-6 font-mono text-[clamp(.8125rem,3.8vw,1rem)] leading-relaxed text-white/70 lg:text-lg">
+          Capture conversations naturally.<br />
           Surface context at the right moment.
-        </motion.p>
-
-        <motion.div
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.3, delay: 0.1 }}
-          className="relative z-30"
+        </p>
+        <Link
+          href="/demo"
+          className="mt-8 inline-flex min-h-12 items-center rounded-full bg-ring-green px-10 text-xs font-bold uppercase tracking-[0.2em] text-black transition-colors hover:bg-teal-300 focus-visible:outline-offset-4"
         >
-          <Link
-            href="/demo"
-            className="px-10 py-4 rounded-full bg-ring-green text-xs font-bold text-black hover:shadow-[0_0_30px_rgba(0,178,156,0.4)] transition-all duration-500 uppercase tracking-[0.2em]"
-          >
-            Try the demo
-          </Link>
-        </motion.div>
+          Try the demo
+        </Link>
       </div>
 
-      {/* Visual Section: Panoramic Edge-to-Edge Trio */}
-      <div className="relative w-full h-[180px] sm:h-[260px] md:h-[400px] mt-6 md:-mt-[280px] z-10 overflow-visible">
-        {/* Robot Hand */}
-        <motion.div
-          initial={{ x: -100, opacity: 0 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 1.2, delay: 0.6 }}
-          className="absolute top-0 md:top-[35%] md:-translate-y-1/4 left-0 w-[44%] md:w-[45%] lg:w-[46%] h-full"
-        >
-          <Image
-            src="/robot_hand_left.png"
-            alt="Robot hand"
-            fill
-            className="object-contain object-left scale-90 md:scale-75 origin-left"
-            priority
-          />
-        </motion.div>
-        {/* Human Hand */}
-        <motion.div
-          initial={{ x: 100, opacity: 0 }}
-          animate={{ x: 0, opacity: 1 }}
-          transition={{ duration: 1.2, delay: 0.6 }}
-          className="absolute top-0 md:top-[35%] md:-translate-y-1/4 right-0 w-[44%] md:w-[45%] lg:w-[46%] h-full"
-        >
-          <Image
-            src="/human_hand_right.png"
-            alt="Human hand"
-            fill
-            className="object-contain object-right scale-100 origin-right"
-            priority
-          />
-        </motion.div>
+      {/* Both index fingertips sit 57% down their source artwork. */}
+      <div className="relative mt-8 aspect-[25/8] w-[180%] shrink-0 sm:mt-0 sm:w-[125%] lg:w-full">
+        <Image src={robot} alt="" priority unoptimized draggable={false}
+          className="pointer-events-none absolute left-0 top-1/2 w-[45%] -translate-y-[57%]" />
+        <Image src={human} alt="" priority unoptimized draggable={false}
+          className="pointer-events-none absolute right-0 top-1/2 w-[45%] -translate-y-[57%]" />
+        <Ring3D />
       </div>
-
-      {/* Background Ambience */}
-      <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-full h-[50vh] bg-gradient-to-t from-ring-green/5 to-transparent pointer-events-none" />
     </section>
   );
 }

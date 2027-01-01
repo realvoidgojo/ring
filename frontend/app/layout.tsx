@@ -9,8 +9,8 @@ export const metadata: Metadata = {
   title: "Ring",
   description: "Voice-first neural agent for knowledge and workflow.",
   icons: {
-    icon: "/favicon.ico",
-    apple: "/apple-touch-icon.png",
+    icon: "/favicon.ico?v=2",
+    apple: "/apple-touch-icon.png?v=2",
   },
   other: {
     "darkreader-lock": "",

@@ -2,6 +2,7 @@
 
 import { ReactNode, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import Wordmark from "@/components/Wordmark";
 import { UsageWarning } from "@/components/Usage";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -173,9 +174,9 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         <button
           type="button"
           onClick={startNewChat}
-          className="px-2 text-base font-semibold tracking-tight text-white"
+          className="px-2 text-base text-white"
         >
-          Ring
+          <Wordmark />
         </button>
         {mobile ? (
           <button

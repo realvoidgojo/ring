@@ -1,5 +1,7 @@
 "use client";
 
+import Wordmark from "@/components/Wordmark";
+
 import { GoogleSignIn } from "@/components/GoogleSignIn";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -35,8 +37,8 @@ export default function LoginPage() {
 
       <div className="relative z-10 flex flex-col items-center max-w-2xl text-center gap-7 sm:gap-8 pointer-events-none">
         <div className="space-y-3 sm:space-y-4">
-          <h1 className="text-5xl font-semibold tracking-tight md:text-7xl text-white">
-            Ring
+          <h1 className="text-5xl md:text-7xl text-white">
+            <Wordmark />
           </h1>
 
           <p className="text-sm sm:text-base md:text-xl text-zinc-400 leading-relaxed max-w-md mx-auto">
