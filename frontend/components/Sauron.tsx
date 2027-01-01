@@ -3,15 +3,16 @@ import Image from "next/image";
 export type Pose = "ring" | "bow" | "listen" | "point" | "cheer";
 
 export function Sauron({ pose, className }: { pose: Pose; className: string }) {
+  const src = `/sauron/${pose}.webp`;
   return (
-    <Image
+    <span
       key={pose}
-      src={`/sauron/${pose}.webp`}
-      alt=""
-      width={pose === "ring" ? 960 : 627}
-      height={pose === "ring" ? 960 : 627}
-      unoptimized
-      className={`pointer-events-none aspect-square select-none object-contain ${className}`}
-    />
+      aria-hidden="true"
+      className={`pointer-events-none relative isolate block aspect-square select-none [container-type:inline-size] ${className}`}
+    >
+      <Image src={src} alt="" fill unoptimized />
+      <span className="sauron-ink" style={{ maskImage: `url("${src}")` }} />
+      <span className="sauron-ink sauron-shade" style={{ maskImage: `url("${src}")` }} />
+    </span>
   );
 }

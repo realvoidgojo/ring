@@ -2,6 +2,47 @@
 @tailwind components;
 @tailwind utilities;
 
+/* The robot hand has ~138 dot columns. Match its rendered width at each
+   Hero breakpoint, rounding to whole pixels to avoid moiré on small screens. */
+.sauron-ink {
+  --hand-width: 81vw;
+  --pitch: round(nearest, clamp(3px, calc(var(--hand-width) / 138), 6px), 1px);
+  position: absolute;
+  inset: 0;
+  mask-size: 100% 100%;
+  background-image: radial-gradient(circle, #050508 8%, transparent 34%);
+  background-size: var(--pitch) var(--pitch);
+  mix-blend-mode: multiply;
+  opacity: .66;
+}
+
+/* A wider impression in the shadows leaves the silver highlights bright. */
+.sauron-shade {
+  background-image: radial-gradient(circle, black 13%, transparent 43%);
+  mix-blend-mode: overlay;
+  opacity: .74;
+}
+
+@supports not (width: round(nearest, 1px, 1px)) {
+  .sauron-ink { --pitch: 4px; }
+}
+
+@media (min-width: 640px) {
+  .sauron-ink { --hand-width: 56.25vw; }
+}
+
+@media (min-width: 1024px) {
+  .sauron-ink { --hand-width: 45vw; }
+}
+
+@container (width < 128px) {
+  .sauron-ink { --pitch: 3px; opacity: .55; }
+}
+
+@container (width < 48px) {
+  .sauron-ink { opacity: .35; }
+}
+
 @keyframes salute {
   from { opacity: 0; transform: translateY(8px) rotate(-4deg); }
   to { opacity: 1; transform: translateY(0) rotate(0); }
