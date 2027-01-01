@@ -31,6 +31,8 @@ import {
 } from "@/lib/api";
 import type { Conversation } from "@/lib/types";
 import { OnboardingModal } from "@/components/OnboardingModal";
+import { Sauron } from "@/components/Sauron";
+import { WorkspaceTour, tourSteps } from "@/components/WorkspaceTour";
 
 const WORKSPACE_LINKS = [
   { href: "/dashboard/tasks", icon: CheckSquare, label: "Tasks" },
@@ -50,6 +52,8 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [profile, setProfile] = useState<{ display_name: string | null; onboarded: boolean } | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [tour, setTour] = useState<number | null>(null);
+  const showTourMenu = tour !== null && tourSteps[tour].menu;
   const [demoMode, setDemoMode] = useState(false);
 
   const loadChats = useCallback(async () => {
@@ -203,6 +207,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         <button
           type="button"
           onClick={startNewChat}
+          data-guide="new"
           className="flex w-full items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-900/80 px-3 py-2.5 text-sm font-medium text-white hover:bg-zinc-800 transition-colors duration-150"
         >
           <SquarePen className="h-4 w-4 text-zinc-300 shrink-0" />
@@ -217,6 +222,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
             return (
               <Link
                 key={link.href}
+                data-guide={link.label}
                 href={link.href as any}
                 className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-150 ${
                   active
@@ -273,6 +279,17 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         </div>
       </div>
 
+      <button
+        type="button"
+        onClick={() => {
+          setMobileDrawerOpen(false);
+          setTour(0);
+        }}
+        className="mx-2 mb-2 flex shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800 hover:text-white"
+      >
+        <Sauron pose="ring" className="w-8" />
+        Tour with Sauron
+      </button>
       <div className="border-t border-zinc-800/80 p-3 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-xs font-medium text-white">
@@ -295,13 +312,13 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex h-dvh bg-[#141416] text-zinc-100 overflow-hidden font-sans">
-      {desktopSidebarOpen && (
+      {(desktopSidebarOpen || showTourMenu) && (
         <aside className="hidden md:flex w-64 shrink-0 flex-col border-r border-zinc-800/80">
           {renderSidebar(false)}
         </aside>
       )}
 
-      {mobileDrawerOpen && (
+      {(mobileDrawerOpen || showTourMenu) && (
         <div className="fixed inset-0 z-50 flex md:hidden">
           <div
             onClick={() => setMobileDrawerOpen(false)}
@@ -332,6 +349,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
             type="button"
             onClick={startNewChat}
             aria-label="New chat"
+            data-guide="new"
             className="flex h-10 w-10 items-center justify-center rounded-lg text-zinc-300 hover:bg-zinc-800 transition-colors duration-150"
           >
             <SquarePen className="h-5 w-5" />
@@ -339,7 +357,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         </header>
 
         {/* Desktop sidebar expand control when collapsed */}
-        {!desktopSidebarOpen && (
+        {!desktopSidebarOpen && !showTourMenu && (
           <div className="hidden md:flex items-center gap-2 border-b border-zinc-800/60 px-4 py-2 shrink-0">
             <button
               type="button"
@@ -353,6 +371,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
               type="button"
               onClick={startNewChat}
               aria-label="New chat"
+              data-guide="new"
               className="flex h-9 w-9 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors duration-150"
             >
               <SquarePen className="h-4 w-4" />
@@ -381,13 +400,18 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         </main>
       </div>
 
-      <OnboardingModal
-        isOpen={showOnboarding}
-        onComplete={(name) => {
-          setProfile({ display_name: name, onboarded: true });
-          setShowOnboarding(false);
-        }}
-      />
+      {showOnboarding ? (
+        <OnboardingModal
+          initialName={profile?.display_name ?? ""}
+          onComplete={(name, startTour) => {
+            setProfile({ display_name: name, onboarded: true });
+            setShowOnboarding(false);
+            setTour(startTour ? 0 : null);
+          }}
+        />
+      ) : tour !== null && (
+        <WorkspaceTour step={tour} onStep={setTour} />
+      )}
     </div>
   );
 }

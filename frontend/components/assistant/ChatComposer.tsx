@@ -128,6 +128,7 @@ export function ChatComposer({
 
       {(!demo || !hasProposal) && (
         <form
+          data-guide="chat"
           onSubmit={(e) => {
             e.preventDefault();
             if (sourcesBlocked) return;
@@ -282,6 +283,7 @@ export function ChatComposer({
                       type="button"
                       disabled={busy}
                       onClick={onStartVoice}
+                      data-guide="voice"
                       aria-label="Hands-free voice (Free)"
                       title="Hands-free voice (Free — uses browser + Groq)"
                       className="flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors duration-150 disabled:opacity-50"
