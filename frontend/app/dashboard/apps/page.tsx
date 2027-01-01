@@ -104,7 +104,7 @@ export default function AppsPage() {
         </div>
       )}
 
-      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 md:p-6 space-y-6">
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-3 sm:p-5 md:p-6 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5 max-w-lg">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950">
@@ -180,13 +180,13 @@ export default function AppsPage() {
         </div>
 
         {status?.connected && (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 border-t border-zinc-800 pt-5">
+          <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4 border-t border-zinc-800 pt-5">
             {services.map((srv) => {
               const needsTasksGrant = srv.key === "enabled_tasks" && !status?.tasks_scope_granted;
               return (
                 <div
                   key={srv.key}
-                  className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-3 flex flex-col justify-between"
+                  className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-3 sm:p-4 space-y-3 flex flex-col justify-between"
                 >
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
